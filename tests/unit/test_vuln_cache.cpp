@@ -10,11 +10,13 @@
 #include <vector>
 
 #include "support/check.hpp"
+#include "support/damaged_database.hpp"
 #include "support/temp_tree.hpp"
 #include "vuln/cache.hpp"
 
 namespace fs = std::filesystem;
 
+using bomwerk::test::for_each_damaged_copy;
 using bomwerk::test::TempTree;
 using bomwerk::vuln::AdvisoryRevision;
 using bomwerk::vuln::FeedState;
@@ -360,7 +362,7 @@ int main()
   {
     TempTree tree;
     auto opened = VulnCache::open(tree.root() / "vuln_cache.sqlite3");
-    BOMWERK_TEST_CHECK(opened.value.lookup_advisory_snapshot(kZlibPurl).empty());
+    BOMWERK_TEST_CHECK(opened.value.lookup_advisory_snapshot(kZlibPurl)->empty());
     BOMWERK_TEST_CHECK(opened.value.warnings().empty());
   }
 
@@ -375,7 +377,8 @@ int main()
         AdvisoryRevision{"GHSA-zzzz", "2026-01-01T00:00:00Z"},
         AdvisoryRevision{"CVE-2024-0001", "2026-01-01T00:00:00Z"}};
     BOMWERK_TEST_CHECK(cache.store_advisory_snapshot(kZlibPurl, current, {}, kFetchedAt));
-    const std::vector<AdvisoryRevision> looked_up = cache.lookup_advisory_snapshot(kZlibPurl);
+    const std::vector<AdvisoryRevision> looked_up =
+        cache.lookup_advisory_snapshot(kZlibPurl).value();
     BOMWERK_TEST_CHECK(looked_up.size() == 2);
     BOMWERK_TEST_CHECK(looked_up[0].advisory_id == "CVE-2024-0001");  // sorted, not insertion order
     BOMWERK_TEST_CHECK(looked_up[1].advisory_id == "GHSA-zzzz");
@@ -397,7 +400,8 @@ int main()
     const std::vector<AdvisoryRevision> updated = {
         AdvisoryRevision{"CVE-2024-0001", "2026-03-01T00:00:00Z"}};
     BOMWERK_TEST_CHECK(cache.store_advisory_snapshot(kZlibPurl, updated, {}, kFetchedAt + 86400));
-    const std::vector<AdvisoryRevision> looked_up = cache.lookup_advisory_snapshot(kZlibPurl);
+    const std::vector<AdvisoryRevision> looked_up =
+        cache.lookup_advisory_snapshot(kZlibPurl).value();
     BOMWERK_TEST_CHECK(looked_up.size() == 1);
     BOMWERK_TEST_CHECK(looked_up[0].modified == "2026-03-01T00:00:00Z");
     // first_seen_at is not exposed by lookup_advisory_snapshot (only id +
@@ -437,7 +441,8 @@ int main()
         AdvisoryRevision{"CVE-2024-0001", "2026-01-01T00:00:00Z"}};
     BOMWERK_TEST_CHECK(
         cache.store_advisory_snapshot(kZlibPurl, surviving, {"GHSA-zzzz"}, kFetchedAt + 86400));
-    const std::vector<AdvisoryRevision> looked_up = cache.lookup_advisory_snapshot(kZlibPurl);
+    const std::vector<AdvisoryRevision> looked_up =
+        cache.lookup_advisory_snapshot(kZlibPurl).value();
     BOMWERK_TEST_CHECK(looked_up.size() == 1);
     BOMWERK_TEST_CHECK(looked_up[0].advisory_id == "CVE-2024-0001");
   }
@@ -450,7 +455,7 @@ int main()
     auto opened = VulnCache::open(tree.root() / "vuln_cache.sqlite3");
     VulnCache& cache = opened.value;
     BOMWERK_TEST_CHECK(cache.store_advisory_snapshot(kZlibPurl, {}, {}, kFetchedAt));
-    BOMWERK_TEST_CHECK(cache.lookup_advisory_snapshot(kZlibPurl).empty());
+    BOMWERK_TEST_CHECK(cache.lookup_advisory_snapshot(kZlibPurl)->empty());
     BOMWERK_TEST_CHECK(cache.warnings().empty());
   }
 
@@ -458,9 +463,49 @@ int main()
   // lookups are empty and stores return false: inert, never a crash.
   {
     VulnCache closed_cache;
-    BOMWERK_TEST_CHECK(closed_cache.lookup_advisory_snapshot(kZlibPurl).empty());
+    BOMWERK_TEST_CHECK(closed_cache.lookup_advisory_snapshot(kZlibPurl)->empty());
     BOMWERK_TEST_CHECK(!closed_cache.store_advisory_snapshot(
         kZlibPurl, {AdvisoryRevision{"CVE-2024-0001", ""}}, {}, kFetchedAt));
+  }
+
+  // Given a snapshot spread over many database pages, when any one of them is
+  // damaged, then a lookup never passes off the rows it could still read as the
+  // whole snapshot without saying so.
+  {
+    constexpr int kAdvisories = 400;
+
+    TempTree tree;
+    const fs::path healthy = tree.root() / "vuln_cache.sqlite3";
+    std::vector<AdvisoryRevision> stored;
+    for (int advisory = 0; advisory < kAdvisories; ++advisory)
+    {
+      stored.push_back(
+          AdvisoryRevision{"ADV-" + std::to_string(1000 + advisory), std::string(40, 'm')});
+    }
+    {
+      auto opened = VulnCache::open(healthy);
+      BOMWERK_TEST_CHECK(opened.value.store_advisory_snapshot(kZlibPurl, stored, {}, kFetchedAt));
+    }
+
+    int failed_reads = 0;
+    for_each_damaged_copy(healthy, tree.root() / "damaged.sqlite3",
+                          [&](const fs::path& damaged)
+                          {
+                            auto opened = VulnCache::open(damaged);
+                            if (!opened.value.is_open())
+                            {
+                              return;
+                            }
+                            const auto revisions = opened.value.lookup_advisory_snapshot(kZlibPurl);
+                            if (revisions.has_value())
+                            {
+                              BOMWERK_TEST_CHECK(revisions->size() == stored.size());
+                              return;
+                            }
+                            BOMWERK_TEST_CHECK(!opened.value.warnings().empty());
+                            ++failed_reads;
+                          });
+    BOMWERK_TEST_CHECK(failed_reads > 0);
   }
 
   std::puts("test_vuln_cache: OK");

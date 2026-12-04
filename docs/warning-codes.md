@@ -87,7 +87,7 @@ cannot fix.
 | `BW-CORE-015` | A name or version depends on an unresolved variable |
 | `BW-CORE-016` | A dependency declaration has no name, repository or URL |
 | `BW-CORE-017` | A dependency is not pinned to a resolved reference |
-| `BW-CORE-018` | The directory walk stopped early |
+| `BW-CORE-018` | A directory or linked file could not be read |
 | `BW-CORE-019` | A skipped build-output directory holds a recognized manifest |
 | `BW-CORE-020` | A supplied purl is malformed |
 | `BW-CORE-021` | A --manifest-list/--exclude-list file is unreadable |
@@ -268,3 +268,17 @@ What happens to a dependency that still carries a variable:
 Each case raises `BW-CORE-015` with the file and line in the message. A
 component kept without a version has no purl version to match against a
 vulnerability feed, so the coverage summary counts it as `unversioned-purl`.
+
+## Unreadable directories (`BW-CORE-018`)
+
+The file walk reads one directory at a time, so how deeply a repository is nested does not
+matter. When a directory cannot be opened, or reading it fails part way, bomwerk names it in a
+`BW-CORE-018` warning, carries on with every other directory and exits 1: manifests below the
+named directory may be missing from the SBOM. Fix the permissions and scan again, or leave the
+directory out on purpose with `[scan] exclude` in `bomwerk.toml`. A symbolic link to a
+directory is never followed, and the built-in and `--exclude-list` directories are never opened
+for indexing.
+
+A symbolic link that bomwerk may not follow, because it points into a directory it cannot
+read, is named with the same code, since a manifest may sit behind it. A link that leads
+nowhere (to a missing path, or round to itself) holds nothing and is not reported.

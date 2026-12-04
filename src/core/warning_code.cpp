@@ -109,7 +109,8 @@ const WarningCodeInfo& warning_code_info(WarningCode code)
     }
     case WarningCode::kDirectoryWalkError:
     {
-      static constexpr WarningCodeInfo kInfo{"BW-CORE-018", "the directory walk stopped early"};
+      static constexpr WarningCodeInfo kInfo{"BW-CORE-018",
+                                             "a directory or linked file could not be read"};
       return kInfo;
     }
     case WarningCode::kBuildOutputDirectoryHoldsManifest:

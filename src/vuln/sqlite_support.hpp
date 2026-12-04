@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -58,6 +59,15 @@ using PreparedStatement = std::unique_ptr<sqlite3_stmt, Sqlite3Finalize>;
 /// returns the error message from the first failing statement, an empty
 /// string on success.
 [[nodiscard]] std::string execute_simple_sql(sqlite3& database, const std::string& statement_sql);
+
+/// Step `statement` through every row it yields, handing each to `read_row`.
+/// True only when sqlite then reported SQLITE_DONE. False means a step failed
+/// (a lock held too long, a damaged page) and the rows already handed over are
+/// only the beginning of the answer, which must not be taken for the whole of
+/// it. `sqlite3_errmsg` still describes the failure on return. Every multi-row
+/// read goes through here.
+[[nodiscard]] bool read_every_row(sqlite3_stmt& statement,
+                                  const std::function<void(sqlite3_stmt&)>& read_row);
 
 /// Bind `value` to `?<column_index>` of `statement` as TEXT, with an explicit
 /// byte length rather than `-1` (NUL-terminated): every string bound through

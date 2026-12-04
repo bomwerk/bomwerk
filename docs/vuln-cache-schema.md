@@ -109,3 +109,7 @@ CREATE TABLE IF NOT EXISTS osv_advisory_snapshot(
 | `last_seen_at` | INTEGER | Unix epoch seconds (UTC) of the most recent refresh that still reported this pair. |
 
 Expected size: scan-dependent, roughly one row per vulnerable purl times its advisory count.
+
+A snapshot is read in full or not at all. If sqlite fails part way through a purl's rows (a
+lock held too long, a damaged page), the scan warns with `BW-VULN-001`, records no delta for
+that purl, deletes nothing from its snapshot and fetches its advisories again.
