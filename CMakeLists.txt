@@ -112,9 +112,16 @@ endif()
 find_package(CLI11 CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
-if(BOMWERK_PRO)
-  # OpenSSL is a direct dependency only of the private Ed25519 verifier.
-  find_package(OpenSSL 3.0 CONFIG REQUIRED)
+# OpenSSL is curl's TLS library, and bomwerk_vuln reads the negotiated TLS
+# group back from it (vuln/curl_posture.cpp). 3.5 is the first release whose
+# default TLS groups include the hybrid post-quantum X25519MLKEM768; an older
+# one would build and run and silently fall back to classical key exchange,
+# so every build refuses it (docs/cryptography.md). The explicit check backs
+# up the version argument, which a package config may interpret loosely.
+find_package(OpenSSL 3.5 CONFIG REQUIRED)
+if(OpenSSL_VERSION VERSION_LESS 3.5)
+  message(FATAL_ERROR
+          "bomwerk requires OpenSSL 3.5 or later (found ${OpenSSL_VERSION}): see docs/cryptography.md")
 endif()
 find_package(CURL CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
@@ -311,6 +318,7 @@ target_link_libraries(bomwerk_sbom PUBLIC bomwerk_core PRIVATE nlohmann_json::nl
 add_library(bomwerk_vuln
   src/vuln/cache.cpp
   src/vuln/cpe.cpp
+  src/vuln/curl_posture.cpp
   src/vuln/delta.cpp
   src/vuln/endpoints.cpp
   src/vuln/finding.cpp
@@ -321,7 +329,7 @@ add_library(bomwerk_vuln
   src/vuln/sqlite_support.cpp)
 target_link_libraries(bomwerk_vuln
   PUBLIC bomwerk_core
-  PRIVATE nlohmann_json::nlohmann_json CURL::libcurl unofficial::sqlite3::sqlite3)
+  PRIVATE nlohmann_json::nlohmann_json CURL::libcurl OpenSSL::SSL unofficial::sqlite3::sqlite3)
 
 set(bomwerk_cli_common_sources
   src/cli/app.cpp
@@ -412,6 +420,14 @@ bomwerk_add_test(finding bomwerk_vuln)
 bomwerk_add_test(vuln_cache bomwerk_vuln unofficial::sqlite3::sqlite3)
 bomwerk_add_test(cpe bomwerk_vuln)
 bomwerk_add_test(endpoints bomwerk_vuln)
+# tls_group is the one vuln test that opens a socket, and only on loopback: an
+# in-process OpenSSL server accepting only the hybrid post-quantum group
+# X25519MLKEM768, reached with the production curl posture. It links curl and
+# OpenSSL directly to stand up that server and read the session back (the
+# same testing-infrastructure exception vuln_cache takes for sqlite3), and
+# exits 77 (SKIP) where no loopback socket can be opened.
+bomwerk_add_test(tls_group bomwerk_vuln CURL::libcurl OpenSSL::SSL Threads::Threads)
+set_tests_properties(tls_group PROPERTIES SKIP_RETURN_CODE 77)
 bomwerk_add_test(license_enrichment bomwerk_vuln nlohmann_json::nlohmann_json Threads::Threads)
 bomwerk_add_test(nvd bomwerk_vuln)
 # sqlite_support tests the shared open/migrate plumbing itself : 

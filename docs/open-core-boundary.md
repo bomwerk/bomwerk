@@ -6,7 +6,8 @@ This repository is the Apache-2.0 Community edition. `BOMWERK_PRO` defaults to `
 configuration does not compile, link, or register registry, triage/VEX state, any monitor
 implementation (including CISA KEV refresh/cache logic), the paid report renderer, or the Ed25519
 entitlement verifier. The Community target does not link `OpenSSL::Crypto` for entitlement
-verification; its HTTPS dependency may still bring a TLS implementation transitively through curl.
+verification. It links OpenSSL as curl's TLS library and reads the negotiated TLS group back from
+it ([cryptography](cryptography.md)), nothing more.
 Community exposes no `monitor`, `registry`, `triage`, `license`, or `report` command.
 
 The paid implementation lives in a separate private repository, composed on top of this one at

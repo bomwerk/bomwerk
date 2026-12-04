@@ -50,7 +50,7 @@ struct HttpResponse
   /// none. Deliberately THREE NAMED FIELDS and not a general header map: a
   /// map filled from a hostile server is an unbounded key space and unbounded
   /// memory, while these three are bounded by construction (see
-  /// `kMaxHeaderValueBytes` in http_curl.cpp). Only conditional GET and
+  /// `kMaxHeaderValueBytes` in curl_posture.cpp). Only conditional GET and
   /// registry rate-limit backoff need headers today, and a general map would
   /// invite callers to depend on other server-controlled strings this module
   /// has no bounding policy for (rule 1).

@@ -32,6 +32,9 @@ are vulnerabilities, not expected behaviour:
 - output that misrepresents what was checked, for example a component reported
   as clean when its data was never fetched.
 
+The algorithms bomwerk uses, and how to check the TLS it negotiates, are listed
+in [cryptography](cryptography.md).
+
 ## What is not a vulnerability
 
 - A missed component, a wrong version, or an unmatched advisory. Those are

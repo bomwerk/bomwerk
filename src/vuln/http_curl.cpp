@@ -1,43 +1,25 @@
 #include "vuln/http_curl.hpp"
 
 #include <curl/curl.h>
+#include <spdlog/spdlog.h>
 
-#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
-#include "core/text.hpp"
 #include "core/warning_code.hpp"
+#include "vuln/curl_posture.hpp"
 #include "vuln/endpoints.hpp"
 
 namespace bomwerk::vuln
 {
 namespace
 {
-
-/// Bounded network patience: a vulnerability lookup is best-effort
-/// enrichment, never worth hanging a scan for (rule 1: partial output beats
-/// none).
-constexpr std::chrono::seconds kConnectTimeout(10);
-constexpr std::chrono::seconds kTotalTimeout(60);
-
-/// Hostile-server defense: abort a transfer that exceeds this many response
-/// bytes. Real OSV querybatch and NVD CVE responses are at most a few MiB;
-/// 32 MiB is generous headroom without letting a malicious proxy exhaust memory.
-constexpr std::size_t kMaxResponseBytes = 32u * 1024u * 1024u;
-
-/// Cap on one captured response-header VALUE (conditional GET). A
-/// validator is an opaque token of a few dozen bytes: a bulk feed's ETag
-/// measured 22 bytes on 2026-08-23: so 256 comfortably accommodates any sane
-/// server while making a misbehaving one unable to grow the response object;
-/// an over-long value is dropped rather than truncated-and-kept, since a
-/// truncated validator would never again compare equal to itself.
-constexpr std::size_t kMaxHeaderValueBytes = 256;
 
 /// libcurl's global state must be initialized exactly once per process,
 /// before the first easy handle, and is deliberately never cleaned up
@@ -48,79 +30,6 @@ void ensure_curl_global_initialization()
 {
   static std::once_flag initialization_flag;
   std::call_once(initialization_flag, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-}
-
-/// CURLOPT_WRITEFUNCTION target: append the received bytes to a std::string,
-/// aborting the transfer (by consuming zero bytes) past kMaxResponseBytes.
-std::size_t append_response_bytes(char* received_data, std::size_t member_size,
-                                  std::size_t member_count, void* destination)
-{
-  auto* response_body = static_cast<std::string*>(destination);
-  const std::size_t received_byte_count = member_size * member_count;
-  if (response_body->size() + received_byte_count > kMaxResponseBytes)
-  {
-    return 0;  // libcurl turns this into CURLE_WRITE_ERROR
-  }
-  response_body->append(received_data, received_byte_count);
-  return received_byte_count;
-}
-
-/// The two response validators a conditional GET refresh needs. A plain
-/// struct rather than reusing `HttpResponse` directly: the callback fires
-/// before we know the request even succeeded, so it writes into a local that
-/// `perform_and_collect` only adopts into the result on success, the same
-/// pattern the write callback already uses for `response_body`.
-struct CapturedResponseHeaders
-{
-  std::string etag;
-  std::string last_modified;
-  std::string retry_after;
-};
-
-/// CURLOPT_HEADERFUNCTION target: libcurl calls this once per response header
-/// LINE (plus once for the status line and once for the blank terminator),
-/// never assembling them for us. Every line is consumed (the return value
-/// tells libcurl how many bytes we accepted; returning anything else aborts
-/// the transfer), and only the two names we care about are retained: this is
-/// what keeps a hostile server's headers from growing the response object
-/// (rule 1: bounded by construction, mirrors kMaxHeaderValueBytes above).
-std::size_t capture_response_header(char* header_line, std::size_t member_size,
-                                    std::size_t member_count, void* destination)
-{
-  auto* captured = static_cast<CapturedResponseHeaders*>(destination);
-  const std::size_t header_length = member_size * member_count;
-  std::string_view line(header_line, header_length);
-  while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
-  {
-    line.remove_suffix(1);
-  }
-
-  const std::size_t colon_position = line.find(':');
-  if (colon_position == std::string_view::npos)
-  {
-    return header_length;  // the status line, or a malformed line: not a header we track
-  }
-
-  const std::string_view name = core::trimmed_view(line.substr(0, colon_position));
-  std::string_view value = core::trimmed_view(line.substr(colon_position + 1));
-  if (value.size() > kMaxHeaderValueBytes)
-  {
-    return header_length;  // a validator this long is a server misbehaving, not a real one
-  }
-
-  if (core::equals_ascii_ignore_case(name, "etag"))
-  {
-    captured->etag.assign(value);
-  }
-  else if (core::equals_ascii_ignore_case(name, "last-modified"))
-  {
-    captured->last_modified.assign(value);
-  }
-  else if (core::equals_ascii_ignore_case(name, "retry-after"))
-  {
-    captured->retry_after.assign(value);
-  }
-  return header_length;
 }
 
 struct CurlEasyHandleDeleter
@@ -136,35 +45,32 @@ struct CurlStringListDeleter
 using CurlEasyHandle = std::unique_ptr<CURL, CurlEasyHandleDeleter>;
 using CurlStringList = std::unique_ptr<curl_slist, CurlStringListDeleter>;
 
-/// The shared posture of every request this module makes, applied identically
-/// to GET and POST: no signals (thread-safety), no redirects (a feed endpoint
-/// that redirects is suspicious: rule-1 posture), bounded connect/total
-/// timeouts so a dead feed host can never hang a scan, compressed transfer
-/// encodings welcome, a bounded response writer, and response-validator
-/// capture for conditional GET.
-void apply_shared_request_options(CURL* easy_handle, const std::string& url,
-                                  const std::string& user_agent, curl_slist* request_headers,
-                                  std::string& response_body,
-                                  CapturedResponseHeaders& captured_headers)
+/// The host part of one of bomwerk's own feed URLs (`https://host/path?query`
+/// gives `host`), for the TLS debug line: the path and query are left out
+/// because they carry package coordinates that add nothing to it.
+std::string_view url_host(std::string_view url)
 {
-  curl_easy_setopt(easy_handle, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(easy_handle, CURLOPT_HTTPHEADER, request_headers);
-  curl_easy_setopt(easy_handle, CURLOPT_USERAGENT, user_agent.c_str());
-  curl_easy_setopt(easy_handle, CURLOPT_ACCEPT_ENCODING, "");
-  curl_easy_setopt(easy_handle, CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(easy_handle, CURLOPT_FOLLOWLOCATION, 0L);
-  curl_easy_setopt(
-      easy_handle, CURLOPT_CONNECTTIMEOUT_MS,
-      static_cast<long>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(kConnectTimeout).count()));
-  curl_easy_setopt(
-      easy_handle, CURLOPT_TIMEOUT_MS,
-      static_cast<long>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(kTotalTimeout).count()));
-  curl_easy_setopt(easy_handle, CURLOPT_WRITEFUNCTION, append_response_bytes);
-  curl_easy_setopt(easy_handle, CURLOPT_WRITEDATA, &response_body);
-  curl_easy_setopt(easy_handle, CURLOPT_HEADERFUNCTION, capture_response_header);
-  curl_easy_setopt(easy_handle, CURLOPT_HEADERDATA, &captured_headers);
+  constexpr std::string_view kSchemeSeparator = "://";
+  const std::size_t scheme_end = url.find(kSchemeSeparator);
+  if (scheme_end != std::string_view::npos)
+  {
+    url.remove_prefix(scheme_end + kSchemeSeparator.size());
+  }
+  return url.substr(0, url.find_first_of("/?"));
+}
+
+/// Debug-level evidence of the key exchange each feed connection used, so
+/// `SPDLOG_LEVEL=debug bomwerk scan ...` shows from the binary itself that OSV
+/// and NVD agreed on the hybrid post-quantum group (docs/cryptography.md, "How
+/// to check it yourself"). Silent at the default level.
+void log_negotiated_tls(const std::optional<NegotiatedTls>& negotiated, const std::string& url)
+{
+  if (!negotiated)
+  {
+    return;
+  }
+  spdlog::debug("vuln: TLS to {}: {}, key exchange {}", url_host(url), negotiated->protocol,
+                negotiated->key_exchange_group);
 }
 
 /// libcurl progress callback: a non-zero return aborts the transfer. Runs
@@ -223,7 +129,7 @@ bool reject_unless_allowlisted(const std::string& url, const char* method,
 /// only a transport-level failure (DNS/TCP/TLS/timeout) skips this and leaves
 /// `result.value` at its default.
 void perform_and_collect(CURL* easy_handle, const std::string& url, const char* method,
-                         std::string& response_body, CapturedResponseHeaders& captured_headers,
+                         std::string& response_body, CapturedResponse& captured,
                          core::Result<HttpResponse>& result)
 {
   const CURLcode perform_status = curl_easy_perform(easy_handle);
@@ -234,14 +140,15 @@ void perform_and_collect(CURL* easy_handle, const std::string& url, const char* 
                     " failed: " + curl_easy_strerror(perform_status));
     return;
   }
+  log_negotiated_tls(captured.tls, url);
 
   long http_status_code = 0;
   curl_easy_getinfo(easy_handle, CURLINFO_RESPONSE_CODE, &http_status_code);
   result.value.status_code = http_status_code;
   result.value.body = std::move(response_body);
-  result.value.etag = std::move(captured_headers.etag);
-  result.value.last_modified = std::move(captured_headers.last_modified);
-  result.value.retry_after = std::move(captured_headers.retry_after);
+  result.value.etag = std::move(captured.etag);
+  result.value.last_modified = std::move(captured.last_modified);
+  result.value.retry_after = std::move(captured.retry_after);
 }
 
 }  // namespace
@@ -270,16 +177,15 @@ HttpPostFunction make_curl_http_post(std::string user_agent, std::function<bool(
         curl_slist_append(nullptr, "Content-Type: application/json"));
 
     std::string response_body;
-    CapturedResponseHeaders captured_headers;
+    CapturedResponse captured;
     apply_shared_request_options(easy_handle.get(), request.url, user_agent, request_headers.get(),
-                                 response_body, captured_headers);
+                                 response_body, captured);
     arm_abort_callback(easy_handle.get(), should_abort);
     curl_easy_setopt(easy_handle.get(), CURLOPT_POSTFIELDSIZE,
                      static_cast<long>(request.body.size()));
     curl_easy_setopt(easy_handle.get(), CURLOPT_COPYPOSTFIELDS, request.body.c_str());
 
-    perform_and_collect(easy_handle.get(), request.url, "POST", response_body, captured_headers,
-                        result);
+    perform_and_collect(easy_handle.get(), request.url, "POST", response_body, captured, result);
     return result;
   };
 }
@@ -323,14 +229,13 @@ HttpGetFunction make_curl_http_get(std::string user_agent, std::function<bool()>
     }
 
     std::string response_body;
-    CapturedResponseHeaders captured_headers;
+    CapturedResponse captured;
     apply_shared_request_options(easy_handle.get(), request.url, user_agent, request_headers.get(),
-                                 response_body, captured_headers);
+                                 response_body, captured);
     arm_abort_callback(easy_handle.get(), should_abort);
     curl_easy_setopt(easy_handle.get(), CURLOPT_HTTPGET, 1L);
 
-    perform_and_collect(easy_handle.get(), request.url, "GET", response_body, captured_headers,
-                        result);
+    perform_and_collect(easy_handle.get(), request.url, "GET", response_body, captured, result);
     return result;
   };
 }
