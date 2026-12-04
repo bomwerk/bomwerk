@@ -13,6 +13,13 @@ contained the paid extension's source.
 ## [Unreleased]
 
 ### Added
+- `docs/cryptography.md` lists every algorithm bomwerk uses, what for, its
+  post-quantum status and the plan. Each request to a feed now logs, at debug
+  level, the TLS version and key exchange it negotiated, so
+  `SPDLOG_LEVEL=debug bomwerk scan` shows from the binary itself that OSV, NVD
+  and crates.io agree on the hybrid post-quantum group `X25519MLKEM768`. The
+  test `tls_group` checks the same against a local server that accepts only
+  that group (T126).
 - A GitHub, GitLab or Bitbucket dependency pinned to a tag is checked by OSV
   again, through OSV's `GIT` ecosystem: bomwerk asks by repository URL and tag,
   and by repository URL alone to learn whether OSV indexes the repository, in the
@@ -180,6 +187,10 @@ contained the paid extension's source.
   `bomwerk.toml` scope now match the code.
 
 ### Changed
+- Building bomwerk requires OpenSSL 3.5 or later, the first release whose
+  default TLS key exchange includes the hybrid post-quantum `X25519MLKEM768`.
+  CMake and the compiler both refuse an older one, so no build can drop it
+  silently (T126).
 - Informational warning codes: a code can now describe a complete result
   without degrading the run. It is still printed (at info level), written to
   `--warnings` and the HTML report, but never sets exit code 1 on its own.
