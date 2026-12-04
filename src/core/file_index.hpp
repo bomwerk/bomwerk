@@ -41,9 +41,13 @@ struct FileIndex
 /// inclusion; an empty set means "everything", preserving the earlier
 /// behavior at every existing call site. Collect every remaining regular file
 /// as a root-relative path, then sort. `root` not being a directory yields an
-/// empty index, not an error. Never throws: a walk error appends a warning
-/// and stops the walk early with whatever was collected so far (Hard Rule 1)
-///: it never sets `complete = false`.
+/// empty index, not an error. Never throws: a directory that cannot be read, in
+/// whole or in part, appends one `kDirectoryWalkError` warning naming it and the
+/// walk goes on with the rest (Hard Rule 1); it never sets `complete = false`.
+/// One directory is held open at a time, so a tree's depth does not run the
+/// process out of descriptors. A link to a directory is not followed. An entry
+/// in scope that cannot be examined, such as a link into an unreadable
+/// directory, appends the same warning; a link that leads nowhere does not.
 /// Example: `build_file_index(root, {"build", ".git"}, {})` skips a top-level
 /// `build/` or `.git/` directory entirely and returns every other file.
 /// When a pruned directory's name is collision-prone

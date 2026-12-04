@@ -123,6 +123,168 @@ bool file_is_included(const fs::path& relative_path, const std::set<fs::path>& i
   return false;
 }
 
+/// One pass over a tree that holds a single directory open at a time and keeps
+/// the rest as paths still to visit. A walk that keeps one handle per level
+/// runs out of descriptors on a deep tree, and a directory that cannot be read
+/// then costs only its own subtree, which a warning names.
+/// True when asking what an entry is failed only because there is nothing behind
+/// it: a link to a missing path, through a file, or round to itself.
+bool leads_nowhere(const std::error_code& type_error)
+{
+  return type_error == std::errc::no_such_file_or_directory ||
+         type_error == std::errc::not_a_directory ||
+         type_error == std::errc::too_many_symbolic_link_levels;
+}
+
+class DirectoryWalk
+{
+ public:
+  DirectoryWalk(const fs::path& root, const std::set<std::string>& excluded_dir_names,
+                const std::set<fs::path>& excluded_subtrees,
+                const std::set<fs::path>& included_subtrees, Result<FileIndex>& result)
+      : root_(root),
+        excluded_dir_names_(excluded_dir_names),
+        excluded_subtrees_(excluded_subtrees),
+        included_subtrees_(included_subtrees),
+        result_(result)
+  {
+  }
+
+  void run()
+  {
+    pending_directories_.push_back(root_);
+    while (!pending_directories_.empty())
+    {
+      const fs::path directory = std::move(pending_directories_.back());
+      pending_directories_.pop_back();
+      read_directory(directory);
+    }
+  }
+
+ private:
+  void read_directory(const fs::path& directory)
+  {
+    std::error_code read_error;
+    // The error is checked after the loop, not inside it: a failed `increment`
+    // leaves the iterator equal to end, so the body never sees it.
+    for (auto entry = fs::directory_iterator(directory, read_error);
+         !read_error && entry != fs::directory_iterator(); entry.increment(read_error))
+    {
+      visit(*entry);
+    }
+    if (read_error)
+    {
+      result_.warn(WarningCode::kDirectoryWalkError,
+                   "directory walk: could not read '" +
+                       directory.lexically_relative(root_).generic_string() +
+                       "', so files under it may be missing: " + read_error.message());
+    }
+  }
+
+  void visit(const fs::directory_entry& entry)
+  {
+    std::error_code type_error;
+    if (entry.is_directory(type_error))
+    {
+      visit_directory(entry);
+    }
+    else if (entry.is_regular_file(type_error))
+    {
+      visit_file(entry.path());
+    }
+    else if (type_error && !leads_nowhere(type_error))
+    {
+      warn_unless_out_of_scope(entry.path(), type_error);
+    }
+  }
+
+  /// An entry the walk cannot look behind, such as a link into a directory it
+  /// may not read, may stand for a manifest. It is named, unless its name or
+  /// place would keep it out of the walk whatever it turned out to be.
+  void warn_unless_out_of_scope(const fs::path& entry_path, const std::error_code& type_error)
+  {
+    const fs::path relative_path = entry_path.lexically_relative(root_);
+    if (excluded_dir_names_.count(entry_path.filename().string()) == 0 &&
+        path_in_scan_scope(relative_path, excluded_subtrees_, included_subtrees_))
+    {
+      result_.warn(WarningCode::kDirectoryWalkError,
+                   "directory walk: could not examine '" + relative_path.generic_string() +
+                       "', so the file behind it may be missing: " + type_error.message());
+    }
+  }
+
+  /// Queue a subdirectory, unless its name or place keeps it out of the walk.
+  /// A link to a directory is never followed.
+  void visit_directory(const fs::directory_entry& entry)
+  {
+    const std::string entry_name = entry.path().filename().string();
+    if (excluded_dir_names_.count(entry_name) > 0)
+    {
+      warn_if_hiding_a_manifest(entry.path(), entry_name);
+      return;  // build, VCS and cache trees
+    }
+    std::error_code link_error;
+    if (!entry.is_symlink(link_error) && is_walkable(entry.path()))
+    {
+      pending_directories_.push_back(entry.path());
+    }
+  }
+
+  void warn_if_hiding_a_manifest(const fs::path& directory, const std::string& directory_name)
+  {
+    if (collision_prone_excluded_dir_names().contains(directory_name) &&
+        excluded_directory_may_hide_a_manifest(directory))
+    {
+      result_.warn(WarningCode::kBuildOutputDirectoryHoldsManifest,
+                   "directory walk: skipped '" +
+                       directory.lexically_relative(root_).generic_string() +
+                       "' as a build-output directory, but it holds a recognized manifest file "
+                       "within two levels: if this is real source rather than build output, "
+                       "rerun with -A/--all or configure [scan] include for this path");
+    }
+  }
+
+  [[nodiscard]] bool is_walkable(const fs::path& directory) const
+  {
+    if (excluded_subtrees_.empty() && included_subtrees_.empty())
+    {
+      return true;
+    }
+    // Every walked path was built by appending to root, so the relative form is
+    // recoverable textually. Never fs::relative here: it re-resolves both paths
+    // against the filesystem (one stat per path component) on every call, which
+    // dominates the whole scan on a large tree.
+    const fs::path relative_dir = directory.lexically_relative(root_).lexically_normal();
+    // A vendored submodule or a configured [scan] exclude is already reported
+    // elsewhere or deliberately out of scope. Checked before the include filter
+    // so exclusion always beats inclusion.
+    if (excluded_subtrees_.contains(relative_dir))
+    {
+      return false;
+    }
+    return included_subtrees_.empty() ||
+           directory_reaches_include(relative_dir, included_subtrees_);
+  }
+
+  void visit_file(const fs::path& file_path)
+  {
+    // Same textual recovery as in `is_walkable`. The appended component chain
+    // contains no '.'/'..', so the result is already lexically normal.
+    fs::path relative_path = file_path.lexically_relative(root_);
+    if (included_subtrees_.empty() || file_is_included(relative_path, included_subtrees_))
+    {
+      result_.value.files.push_back(std::move(relative_path));
+    }
+  }
+
+  const fs::path& root_;
+  const std::set<std::string>& excluded_dir_names_;
+  const std::set<fs::path>& excluded_subtrees_;
+  const std::set<fs::path>& included_subtrees_;
+  Result<FileIndex>& result_;
+  std::vector<fs::path> pending_directories_;
+};
+
 }  // namespace
 
 std::string_view file_name_of(const fs::path& relative_path) noexcept
@@ -155,87 +317,13 @@ Result<FileIndex> build_file_index(const fs::path& root,
     return result;  // nothing to index; not an error
   }
 
-  std::error_code walk_error;
-  for (auto iterator = fs::recursive_directory_iterator(
-           root, fs::directory_options::skip_permission_denied, walk_error);
-       iterator != fs::recursive_directory_iterator(); iterator.increment(walk_error))
-  {
-    if (walk_error)
-    {
-      result.warn(WarningCode::kDirectoryWalkError,
-                  std::string{"directory walk stopped early: "} + walk_error.message());
-      break;
-    }
-    const fs::path& entry_path = iterator->path();
-
-    if (iterator->is_directory(walk_error))
-    {
-      if (walk_error)
-      {
-        continue;
-      }
-      const std::string entry_name = entry_path.filename().string();
-      if (excluded_dir_names.count(entry_name) > 0)
-      {
-        if (collision_prone_excluded_dir_names().contains(entry_name) &&
-            excluded_directory_may_hide_a_manifest(entry_path))
-        {
-          result.warn(WarningCode::kBuildOutputDirectoryHoldsManifest,
-                      "directory walk: skipped '" +
-                          entry_path.lexically_relative(root).generic_string() +
-                          "' as a build-output directory, but it holds a recognized manifest file "
-                          "within two levels: if this is real source rather than build output, "
-                          "rerun with -A/--all or configure [scan] include for this path");
-        }
-        iterator.disable_recursion_pending();  // skip build/VCS/cache trees
-        continue;
-      }
-      if (!excluded_subtrees.empty() || !included_subtrees.empty())
-      {
-        // The iterator built entry_path by appending to root, so the relative
-        // form is recoverable textually. Never fs::relative here: it
-        // re-resolves both paths against the filesystem (one stat per path
-        // component) on every call, which dominates the whole scan on a large
-        // tree.
-        const fs::path relative_dir = entry_path.lexically_relative(root).lexically_normal();
-        if (excluded_subtrees.contains(relative_dir))
-        {
-          // A vendored submodule or a configured [scan] exclude: already
-          // reported as one component elsewhere (submodule) or deliberately
-          // out of scope (config): never re-scanned as if it were this
-          // project's own files. Checked before the include filter so
-          // exclusion always beats inclusion.
-          iterator.disable_recursion_pending();
-          continue;
-        }
-        if (!included_subtrees.empty() &&
-            !directory_reaches_include(relative_dir, included_subtrees))
-        {
-          iterator.disable_recursion_pending();  // outside every [scan] include subtree
-        }
-      }
-      continue;
-    }
-
-    if (walk_error || !iterator->is_regular_file(walk_error))
-    {
-      continue;
-    }
-
-    // Same textual recovery as above (never fs::relative in this per-file hot
-    // path). The appended component chain contains no '.'/'..', so the result
-    // is already lexically normal, and a textual split cannot fail.
-    fs::path relative_path = entry_path.lexically_relative(root);
-    if (!included_subtrees.empty() && !file_is_included(relative_path, included_subtrees))
-    {
-      continue;  // e.g. a root-level file when only "src" is included
-    }
-    result.value.files.push_back(std::move(relative_path));
-  }
+  DirectoryWalk(root, excluded_dir_names, excluded_subtrees, included_subtrees, result).run();
 
   // Deterministic order (Hard Rule 3): directory iteration order is
-  // unspecified, so sort before any caller applies its own cap.
+  // unspecified, so sort what the walk found and what it complained about.
   std::sort(result.value.files.begin(), result.value.files.end());
+  std::sort(result.warnings.begin(), result.warnings.end(),
+            [](const Warning& left, const Warning& right) { return left.message < right.message; });
   return result;
 }
 

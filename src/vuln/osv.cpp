@@ -442,6 +442,57 @@ std::map<std::string, AdvisoryRecord> finish_hydration_fetch(const std::string& 
                             : std::map<std::string, AdvisoryRecord>{};
 }
 
+/// Persist `purl`'s latest advisory set and add what changed since the stored
+/// snapshot to `deltas`. True only when this refresh proved the set unchanged.
+/// A snapshot that cannot be read proves nothing: no delta is recorded for the
+/// purl and no row is removed.
+bool refresh_advisory_snapshot(VulnCache& cache, const std::string& purl,
+                               const ExtractedPayload& extracted, std::int64_t now,
+                               OsvDeltaReport& deltas)
+{
+  const std::optional<std::vector<AdvisoryRevision>> previous_revisions =
+      cache.lookup_advisory_snapshot(purl);
+  if (!previous_revisions.has_value())
+  {
+    cache.store_advisory_snapshot(purl, extracted.advisory_revisions, {}, now);
+    return false;
+  }
+
+  PurlAdvisoryDelta delta =
+      diff_advisory_revisions(purl, *previous_revisions, extracted.advisory_revisions);
+  if (extracted.truncated)
+  {
+    // An INCOMPLETE advisory list must never be trusted as proof an id was
+    // REMOVED (rule 1: never claim more accuracy than the data supports): a
+    // previously known id missing here may simply live on a page pagination
+    // never reached. Added and modified ids are kept: those are genuine
+    // observations regardless of what else is still missing. The snapshot write
+    // below then leaves the unreached id's row untouched (neither deleted nor
+    // refreshed) rather than deleting a still-open vulnerability out from under
+    // an incomplete refresh.
+    delta.removed_advisory_ids.clear();
+  }
+  cache.store_advisory_snapshot(purl, extracted.advisory_revisions, delta.removed_advisory_ids,
+                                now);
+
+  ++deltas.purls_examined;
+  const bool is_unchanged = delta.is_unchanged();
+  if (is_unchanged)
+  {
+    ++deltas.purls_unchanged;
+  }
+  else
+  {
+    deltas.changed_purls.push_back(std::move(delta));
+  }
+  // A truncated answer is never "confirmed" unchanged, however well its
+  // observed subset matches the stored snapshot: the point is trusting OSV's
+  // own modified timestamps as proof nothing on the FULL list changed, and a
+  // genuinely new advisory could be sitting on the page pagination never
+  // reached. Skipping hydration for it would hide it indefinitely.
+  return is_unchanged && !extracted.truncated;
+}
+
 }  // namespace
 
 OsvDetectionPayload parse_osv_detection_payload(const std::string& payload)
@@ -1086,46 +1137,15 @@ core::Result<MatchOutcome> match_components(const std::vector<core::Component>& 
     }
     sort_and_deduplicate_revisions(extracted.advisory_revisions);
 
-    // delta: diff this refresh's advisory set against what was stored
-    // last time, then persist the new snapshot (preserving first_seen_at for
-    // any surviving id). This runs for EVERY resolved purl, including one
-    // with zero advisories now and zero before: the common case for a clean
-    // repository, and exactly why "feeds update idempotently" must hold
-    // across the whole set, not only the vulnerable subset.
-    const std::vector<AdvisoryRevision> previous_revisions = cache.lookup_advisory_snapshot(purl);
-    PurlAdvisoryDelta delta =
-        diff_advisory_revisions(purl, previous_revisions, extracted.advisory_revisions);
-    if (extracted.truncated)
-    {
-      // An INCOMPLETE advisory list must never be trusted as proof an id was
-      // REMOVED (rule 1: never claim more accuracy than the data supports) :
-      // a previously-known id missing here may simply live on a page
-      // pagination never reached. Added/modified ids are kept: those are
-      // genuine observations regardless of what else is still missing. The
-      // snapshot write below then leaves the un-reached id's row untouched
-      // (neither deleted nor refreshed) rather than deleting a still-open
-      // vulnerability out from under an incomplete refresh.
-      delta.removed_advisory_ids.clear();
-    }
-    ++result.value.deltas.purls_examined;
-    if (delta.is_unchanged())
-    {
-      ++result.value.deltas.purls_unchanged;
-    }
-    cache.store_advisory_snapshot(purl, extracted.advisory_revisions, delta.removed_advisory_ids,
-                                  now);
-    // A truncated answer is never "confirmed" unchanged, however well its
-    // observed subset matches the stored snapshot: the whole point of this
-    // flag is trusting OSV's own modified timestamps as proof nothing on the
-    // FULL list changed, and an incomplete list cannot make that claim: a
-    // genuinely new advisory could be sitting on the page pagination never
-    // reached, and skipping hydration here would hide it indefinitely.
+    // Persist and diff this refresh's advisory set. This runs for EVERY
+    // resolved purl, including one with zero advisories now and zero before:
+    // the common case for a clean repository, and exactly why "feeds update
+    // idempotently" must hold across the whole set, not only the vulnerable
+    // subset.
+    const bool set_confirmed_unchanged =
+        refresh_advisory_snapshot(cache, purl, extracted, now, result.value.deltas);
     const bool detection_confirmed_unchanged =
-        delta.is_unchanged() && !stale_answer_purls.count(query_key) && !extracted.truncated;
-    if (!delta.is_unchanged())
-    {
-      result.value.deltas.changed_purls.push_back(std::move(delta));
-    }
+        set_confirmed_unchanged && !stale_answer_purls.count(query_key);
 
     if (extracted.advisory_revisions.empty())
     {

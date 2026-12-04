@@ -43,6 +43,17 @@ std::string execute_simple_sql(sqlite3& database, const std::string& statement_s
   return {};
 }
 
+bool read_every_row(sqlite3_stmt& statement, const std::function<void(sqlite3_stmt&)>& read_row)
+{
+  int step_status = sqlite3_step(&statement);
+  while (step_status == SQLITE_ROW)
+  {
+    read_row(statement);
+    step_status = sqlite3_step(&statement);
+  }
+  return step_status == SQLITE_DONE;
+}
+
 void bind_text(sqlite3_stmt* statement, int column_index, const std::string& value)
 {
   sqlite3_bind_text(statement, column_index, value.c_str(), static_cast<int>(value.size()),

@@ -327,7 +327,8 @@ bool VulnCache::store_feed_state(const FeedState& state)
   return true;
 }
 
-std::vector<AdvisoryRevision> VulnCache::lookup_advisory_snapshot(const std::string& purl)
+std::optional<std::vector<AdvisoryRevision>> VulnCache::lookup_advisory_snapshot(
+    const std::string& purl)
 {
   std::vector<AdvisoryRevision> revisions;
   if (!is_open())
@@ -337,25 +338,28 @@ std::vector<AdvisoryRevision> VulnCache::lookup_advisory_snapshot(const std::str
 
   sqlite_support::PreparedStatement lookup_statement =
       sqlite_support::prepare(*database_handle_, kLookupAdvisorySnapshotSql);
-  if (lookup_statement == nullptr)
+  if (lookup_statement != nullptr)
   {
-    warnings_.push_back(core::Warning{core::WarningCode::kVulnCacheOpenFailed,
-                                      std::string("vuln cache advisory-snapshot lookup failed: ") +
-                                          sqlite3_errmsg(database_handle_.get()),
-                                      {},
-                                      {}});
-    return revisions;
+    sqlite_support::bind_text(lookup_statement.get(), 1, purl);
+    const bool read_in_full = sqlite_support::read_every_row(
+        *lookup_statement,
+        [&revisions](sqlite3_stmt& row)
+        {
+          revisions.push_back(AdvisoryRevision{sqlite_support::read_text_column(row, 0),
+                                               sqlite_support::read_text_column(row, 1)});
+        });
+    if (read_in_full)
+    {
+      return revisions;
+    }
   }
 
-  sqlite3_bind_text(lookup_statement.get(), 1, purl.c_str(), -1, SQLITE_TRANSIENT);
-  while (sqlite3_step(lookup_statement.get()) == SQLITE_ROW)
-  {
-    AdvisoryRevision revision;
-    revision.advisory_id = sqlite_support::read_text_column(*lookup_statement, 0);
-    revision.modified = sqlite_support::read_text_column(*lookup_statement, 1);
-    revisions.push_back(std::move(revision));
-  }
-  return revisions;
+  warnings_.push_back(core::Warning{core::WarningCode::kVulnCacheOpenFailed,
+                                    std::string("vuln cache advisory-snapshot lookup failed: ") +
+                                        sqlite3_errmsg(database_handle_.get()),
+                                    {},
+                                    {}});
+  return std::nullopt;
 }
 
 bool VulnCache::store_advisory_snapshot(const std::string& purl,

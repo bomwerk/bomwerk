@@ -16,6 +16,7 @@
 #include "core/model.hpp"
 #include "core/result.hpp"
 #include "support/check.hpp"
+#include "support/damaged_database.hpp"
 #include "support/temp_tree.hpp"
 #include "vuln/cache.hpp"
 #include "vuln/http.hpp"
@@ -1343,6 +1344,64 @@ int main()
     BOMWERK_TEST_CHECK(matches.value.osv_repository_checked_purls.empty());
     BOMWERK_TEST_CHECK(matches.value.components_without_osv_coverage == 1);
     BOMWERK_TEST_CHECK(matches.value.unresolved_purls.empty());
+  }
+
+  // Given a stored snapshot that can no longer be read in full, when the purl is
+  // refreshed and the feed names only one of its advisories, then no advisory
+  // is reported removed, the purl is not reported unchanged, its details are
+  // fetched again instead of taken from the cache, and the run warns.
+  {
+    constexpr int kAdvisories = 400;
+
+    TempTree tree;
+    const vuln::MatchOptions options = options_with_cache(tree);
+    const std::vector<Component> components{component_with_purl(kEcosystemPurl)};
+    const std::filesystem::path healthy = tree.root() / "healthy.sqlite3";
+
+    std::string every_advisory;
+    for (int advisory = 0; advisory < kAdvisories; ++advisory)
+    {
+      every_advisory += std::string(advisory == 0 ? "" : ",") + R"({"id":"CVE-2000-)" +
+                        std::to_string(1000 + advisory) + R"(","modified":"2026-01-01T00:00:00Z"})";
+    }
+    FakeTransport seed_transport;
+    seed_transport.response_body = R"({"results":[{"vulns":[)" + every_advisory + "]}]}";
+    const auto seeded = vuln::match_components(components, options, seed_transport.as_function(),
+                                               fixed_clock(kNow));
+    BOMWERK_TEST_CHECK(seeded.value.deltas.changed_purls.size() == 1);
+    std::filesystem::copy_file(options.cache_database_path, healthy);
+
+    bool probed = false;
+    bomwerk::test::for_each_damaged_copy(
+        healthy, tree.root() / "damaged.sqlite3",
+        [&](const std::filesystem::path& damaged)
+        {
+          if (probed)
+          {
+            return;
+          }
+          {
+            auto opened = vuln::VulnCache::open(damaged);
+            if (!opened.value.is_open() ||
+                opened.value.lookup_advisory_snapshot(kEcosystemPurl).has_value())
+            {
+              return;  // this page does not cut the snapshot short
+            }
+          }
+          std::filesystem::copy_file(damaged, options.cache_database_path,
+                                     std::filesystem::copy_options::overwrite_existing);
+          probed = true;
+          FakeTransport transport;
+          transport.response_body =
+              R"({"results":[{"vulns":[{"id":"CVE-2000-1000","modified":"2026-01-01T00:00:00Z"}]}]})";
+          const auto matches = vuln::match_components(components, options, transport.as_function(),
+                                                      fixed_clock(kNow + kOneDaySeconds + 1));
+          BOMWERK_TEST_CHECK(warnings_mention(matches.warnings, "advisory-snapshot lookup failed"));
+          BOMWERK_TEST_CHECK(matches.value.deltas.purls_unchanged == 0);
+          BOMWERK_TEST_CHECK(matches.value.deltas.changed_purls.empty());
+          BOMWERK_TEST_CHECK(transport.query_calls == 1);
+        });
+    BOMWERK_TEST_CHECK(probed);
   }
 
   std::puts("test_osv: OK");

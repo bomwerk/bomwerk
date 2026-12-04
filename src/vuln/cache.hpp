@@ -127,8 +127,12 @@ class VulnCache
   /// The ordering is part of the contract, not incidental:
   /// `diff_advisory_revisions` (delta.hpp) walks two already-sorted ranges
   /// with a two-pointer merge. Empty: not a "problem": for a purl with no
-  /// stored snapshot yet (its first time being queried).
-  [[nodiscard]] std::vector<AdvisoryRevision> lookup_advisory_snapshot(const std::string& purl);
+  /// stored snapshot yet (its first time being queried). nullopt when the
+  /// snapshot could not be read in full (this appends to `warnings()`): the
+  /// part that was readable is not offered, because an id missing from it would
+  /// read as an id that was never stored.
+  [[nodiscard]] std::optional<std::vector<AdvisoryRevision>> lookup_advisory_snapshot(
+      const std::string& purl);
 
   /// Replace `purl`'s snapshot with `current`: UPSERTing each one (preserving
   /// `first_seen_at` for a surviving id: see docs/vuln-cache-schema.md) :
