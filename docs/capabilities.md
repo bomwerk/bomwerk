@@ -49,6 +49,7 @@ contain each preview row; the 1.0.0 tag moves those rows to shipped.
 | `scan` reads ESP-IDF component manager files (`dependencies.lock`, `idf_component.yml`) | preview | 1.0.0 | `esp_idf`, `golden_esp-idf-*` |
 | Atomic artifact writes: SBOM, CRA sidecar, coverage, warnings, HTML, trimmed and enriched SBOMs, binscan sidecar, trace (Linux, macOS) | preview | 1.0.0 | `atomic_file`, `atomic_artifacts_cli`, `trace_check` |
 | Hybrid post-quantum TLS key exchange (`X25519MLKEM768`) to vulnerability and registry feeds, logged at debug level ([cryptography](cryptography.md)) | preview | 1.0.0 | `tls_group` |
+| Post-quantum support of shipped crypto libraries: `bomwerk:pqc-capable` in CycloneDX and a Post-quantum column in the `scan --html` report ([post-quantum libraries](post-quantum-libraries.md)) | preview | 1.0.0 | `pqc`, `cyclonedx`, `html_report`, `golden_conan-lock`, `golden_nightmare-submodule-pinned` |
 
 `--fingerprint-index` needs a corpus index, and bomwerk does not ship one: the
 flag is useless on its own. Build one with
