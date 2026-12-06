@@ -23,6 +23,14 @@
         {
           "name": "bomwerk:match-coverage",
           "value": "unmapped-purl-type"
+        },
+        {
+          "name": "bomwerk:pqc-capable",
+          "value": "no"
+        },
+        {
+          "name": "bomwerk:pqc-capable:reason",
+          "value": "ML-KEM needs OpenSSL 3.5.0 or later; ML-DSA needs OpenSSL 3.5.0 or later (table checked 2026-12-06)"
         }
       ],
       "purl": "pkg:conan/openssl@3.2.0",

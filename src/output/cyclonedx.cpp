@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <utility>
 
 #include "core/match_coverage.hpp"
 #include "core/percent.hpp"
+#include "core/pqc.hpp"
 #include "core/text.hpp"
 #include "core/timestamp.hpp"
 #include "core/uuid.hpp"
@@ -45,6 +47,29 @@ std::string product_bom_ref_for(const core::ReleaseMeta& release_meta)
   return core::uuidv5(core::purl_namespace(),
                       "product:" + release_meta.product_id + "@" + release_meta.version)
       .to_string();
+}
+
+/// The post-quantum verdict of a shipped cryptography library, as two
+/// properties: the verdict, then the reason. Worked out here from name and
+/// version (`core::assess_pqc`) rather than stored on the component, so a
+/// document read back and rewritten (trim, binscan) always carries the
+/// current table's answer. A component outside the table gets neither.
+void append_pqc_properties(nlohmann::json& properties, const core::Component& component)
+{
+  const std::optional<core::PqcAssessment> assessment =
+      core::assess_pqc(component.name, component.version, component.purl);
+  if (!assessment.has_value())
+  {
+    return;
+  }
+  nlohmann::json capable_property;
+  capable_property["name"] = std::string(core::kPqcCapablePropertyName);
+  capable_property["value"] = core::to_string(assessment->status);
+  properties.push_back(std::move(capable_property));
+  nlohmann::json reason_property;
+  reason_property["name"] = std::string(core::kPqcReasonPropertyName);
+  reason_property["value"] = assessment->reason;
+  properties.push_back(std::move(reason_property));
 }
 
 /// `coverage` is classified once by the caller (which also needs it to
@@ -118,9 +143,9 @@ nlohmann::json component_to_json(const core::Component& component, core::MatchCo
   //: a component with none of them gets no `properties` key at all, which is
   // what keeps every pre-existing golden snapshot byte-identical (rule 3),
   // the same precedent `scope` above already set. Order is fixed (coverage,
-  // CPE provenance, then binary evidence) rather than incidental: nlohmann
-  // sorts object KEYS, not array elements, so insertion order is the emitted
-  // order and must be decided once.
+  // CPE provenance, binary evidence, fingerprint, then post-quantum) rather than incidental:
+  // nlohmann sorts object KEYS, not array elements, so insertion order is the emitted order and
+  // must be decided once.
   nlohmann::json properties = nlohmann::json::array();
   // A matched component gains nothing here. An unmatched one carries
   // WHY, in the CycloneDX Property Taxonomy's name-value shape, so a consumer
@@ -185,6 +210,8 @@ nlohmann::json component_to_json(const core::Component& component, core::MatchCo
     fingerprint_property["value"] = evidence.detail;
     properties.push_back(std::move(fingerprint_property));
   }
+  // Last, after the evidence: what the shipped library version supports.
+  append_pqc_properties(properties, component);
   if (!properties.empty())
   {
     component_json["properties"] = std::move(properties);
