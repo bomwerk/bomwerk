@@ -39,6 +39,10 @@ bomwerk Community generates no keys, encrypts nothing, uses no random numbers
 for security and stores no secret. The one secret it handles, an optional NVD
 API key, travels only as an HTTPS request header and is never logged.
 
+This page is about bomwerk itself. What bomwerk reports about the cryptography
+libraries in the releases it scans is in
+[post-quantum libraries](post-quantum-libraries.md).
+
 The paid edition adds components of its own (entitlement verification and
 outbound notifications). They are documented with that distribution.
 

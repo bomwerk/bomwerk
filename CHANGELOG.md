@@ -13,6 +13,14 @@ contained the paid extension's source.
 ## [Unreleased]
 
 ### Added
+- Each cryptography library a release ships carries `bomwerk:pqc-capable`
+  (`yes`, `no` or `unknown`) and a reason in the CycloneDX SBOM, and the HTML
+  report shows it in a Post-quantum column: whether that library version
+  supports ML-KEM (FIPS 203) and ML-DSA (FIPS 204). The verdict comes from a
+  table in `src/core/pqc.hpp` that cites each project's release notes, and
+  `unknown` is the default, including for a submodule pinned to a commit. It
+  says what the library version supports, not that a product is quantum-safe
+  ([post-quantum libraries](docs/post-quantum-libraries.md)) (T127).
 - `docs/cryptography.md` lists every algorithm bomwerk uses, what for, its
   post-quantum status and the plan. Each request to a feed now logs, at debug
   level, the TLS version and key exchange it negotiated, so
