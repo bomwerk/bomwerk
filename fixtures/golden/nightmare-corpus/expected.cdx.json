@@ -223,6 +223,14 @@
         {
           "name": "bomwerk:match-coverage",
           "value": "unversioned-purl"
+        },
+        {
+          "name": "bomwerk:pqc-capable",
+          "value": "unknown"
+        },
+        {
+          "name": "bomwerk:pqc-capable:reason",
+          "value": "no version recorded, so it cannot be checked against the OpenSSL releases in the table (table checked 2026-12-06)"
         }
       ],
       "purl": "pkg:github/openssl/openssl",

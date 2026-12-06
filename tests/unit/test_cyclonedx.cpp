@@ -326,9 +326,11 @@ int main()
     const nlohmann::json& conan_entry = bom["components"][0];
     const nlohmann::json& npm_entry = bom["components"][1];
     BOMWERK_TEST_CHECK(!npm_entry.contains("properties"));
-    BOMWERK_TEST_CHECK(conan_entry["properties"].size() == 1);
+    // OpenSSL is also a crypto library, so its post-quantum pair follows.
+    BOMWERK_TEST_CHECK(conan_entry["properties"].size() == 3);
     BOMWERK_TEST_CHECK(conan_entry["properties"][0]["name"] == "bomwerk:match-coverage");
     BOMWERK_TEST_CHECK(conan_entry["properties"][0]["value"] == "unmapped-purl-type");
+    BOMWERK_TEST_CHECK(conan_entry["properties"][1]["name"] == "bomwerk:pqc-capable");
 
     const nlohmann::json& metadata_properties = bom["metadata"]["properties"];
     BOMWERK_TEST_CHECK(metadata_properties.size() == 6);
@@ -359,11 +361,14 @@ int main()
     const std::string document = write_cyclonedx({component}, ToolInfo{"bomwerk", "0.1.0"});
     const nlohmann::json bom = nlohmann::json::parse(document);
     const nlohmann::json& properties = bom["components"][0]["properties"];
-    BOMWERK_TEST_CHECK(properties.size() == 2);
+    BOMWERK_TEST_CHECK(properties.size() == 4);
     BOMWERK_TEST_CHECK(properties[0]["name"] == "bomwerk:match-coverage");
     BOMWERK_TEST_CHECK(properties[0]["value"] == "unmapped-purl-type");
     BOMWERK_TEST_CHECK(properties[1]["name"] == "bomwerk:cpe-provenance");
     BOMWERK_TEST_CHECK(properties[1]["value"] == "wildcard-vendor-guess");
+    // The post-quantum pair always comes last.
+    BOMWERK_TEST_CHECK(properties[2]["name"] == "bomwerk:pqc-capable");
+    BOMWERK_TEST_CHECK(properties[3]["name"] == "bomwerk:pqc-capable:reason");
   }
 
   // --all-cpes: given a MATCHED component (so no coverage property) whose cpe
@@ -438,6 +443,50 @@ int main()
     BOMWERK_TEST_CHECK(!bom["components"][0].contains("evidence"));
   }
 
+  // Given shipped cryptography libraries, when written, then each carries its
+  // post-quantum verdict and the reason for it; a library outside the table
+  // carries neither.
+  {
+    const auto pqc_properties = [](const Component& component)
+    {
+      const std::string document = write_cyclonedx({component}, ToolInfo{"bomwerk", "0.1.0"});
+      const nlohmann::json emitted = nlohmann::json::parse(document)["components"][0];
+      std::vector<std::pair<std::string, std::string>> found;
+      for (const nlohmann::json& property : emitted.value("properties", nlohmann::json::array()))
+      {
+        const std::string name = property["name"];
+        if (name.rfind("bomwerk:pqc-capable", 0) == 0)
+        {
+          found.emplace_back(name, property["value"]);
+        }
+      }
+      return found;
+    };
+
+    const auto ready =
+        pqc_properties(make_component("openssl", "3.5.0", "pkg:conan/openssl@3.5.0"));
+    BOMWERK_TEST_CHECK(ready.size() == 2);
+    BOMWERK_TEST_CHECK(ready[0].first == "bomwerk:pqc-capable");
+    BOMWERK_TEST_CHECK(ready[0].second == "yes");
+    BOMWERK_TEST_CHECK(ready[1].first == "bomwerk:pqc-capable:reason");
+    BOMWERK_TEST_CHECK(ready[1].second.find("library version supports") != std::string::npos);
+
+    const auto old =
+        pqc_properties(make_component("openssl", "3.0.13", "pkg:conan/openssl@3.0.13"));
+    BOMWERK_TEST_CHECK(old.size() == 2);
+    BOMWERK_TEST_CHECK(old[0].second == "no");
+    BOMWERK_TEST_CHECK(old[1].second.find("3.5.0") != std::string::npos);
+
+    const auto pinned = pqc_properties(make_component(
+        "openssl", std::string(40, 'c'), "pkg:github/openssl/openssl@" + std::string(40, 'c')));
+    BOMWERK_TEST_CHECK(pinned.size() == 2);
+    BOMWERK_TEST_CHECK(pinned[0].second == "unknown");
+    BOMWERK_TEST_CHECK(pinned[1].second.find("not a release") != std::string::npos);
+
+    BOMWERK_TEST_CHECK(
+        pqc_properties(make_component("zlib", "1.3.1", "pkg:vcpkg/zlib@1.3.1")).empty());
+  }
+
   // Side effect for the schema-validation ctest (BOMWERK_SCHEMA_FIXTURE_PATH,
   // set by CMakeLists.txt in Task 4): a representative multi-component
   // document, written once so `scripts/validate_cyclonedx_schema.py` has
@@ -459,11 +508,14 @@ int main()
     // emission (enum required/optional/excluded): not just our own asserts.
     Component dev_only = make_component("typescript", "5.4.5", "pkg:npm/typescript@5.4.5");
     dev_only.scope = Scope::Excluded;
+    // A crypto library, so the schema also validates the post-quantum properties.
+    Component crypto = make_component("openssl", "3.5.0", "pkg:conan/openssl@3.5.0");
     ReleaseMeta release_meta;
     release_meta.product_id = "widget-firmware";
     release_meta.version = "2.4.1";
-    const std::string document = write_cyclonedx({with_everything, minimal, dev_only, vendored},
-                                                 ToolInfo{"bomwerk", "0.1.0"}, release_meta);
+    const std::string document =
+        write_cyclonedx({with_everything, minimal, dev_only, vendored, crypto},
+                        ToolInfo{"bomwerk", "0.1.0"}, release_meta);
 
     const fs::path fixture_path(BOMWERK_SCHEMA_FIXTURE_PATH);
     fs::create_directories(fixture_path.parent_path());

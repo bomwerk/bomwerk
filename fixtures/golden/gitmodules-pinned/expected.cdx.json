@@ -50,6 +50,16 @@
         ]
       },
       "name": "mbedtls",
+      "properties": [
+        {
+          "name": "bomwerk:pqc-capable",
+          "value": "unknown"
+        },
+        {
+          "name": "bomwerk:pqc-capable:reason",
+          "value": "version fedcba9876543210fedcba9876543210fedcba98 is not a release number, so it cannot be checked against the Mbed TLS releases in the table (table checked 2026-12-06)"
+        }
+      ],
       "purl": "pkg:github/mbed-tls/mbedtls@fedcba9876543210fedcba9876543210fedcba98",
       "supplier": {
         "name": "Mbed-TLS"
