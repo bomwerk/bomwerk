@@ -5,6 +5,7 @@
 // intentionally not a production library.
 #include <CLI/CLI.hpp>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -98,7 +99,10 @@ int main()
   // the same shape as a real-world "django" case), when scan runs under each --fail-on
   // value, then only the exit code changes: warnings/default still fails (exit 1), incomplete
   // and none both succeed (exit 0), and the written SBOM is byte-identical across all three.
+  // SOURCE_DATE_EPOCH is pinned (same pattern as test_cyclonedx.cpp) because the SBOM
+  // timestamp has one-second resolution: scans that straddle a second would differ otherwise.
   {
+    setenv("SOURCE_DATE_EPOCH", "1700000000", 1);
     TempTree warnings_only_tree;
     warnings_only_tree.write("package.json", "{\"name\": \"example\", \"version\": \"1.0.0\"}");
 
@@ -127,6 +131,7 @@ int main()
     none_options.output_path = warnings_only_tree.root() / "none.cdx.json";
     none_options.fail_on = core::FailOnThreshold::None;
     const int none_exit_code = run_scan(none_options);
+    unsetenv("SOURCE_DATE_EPOCH");
     BOMWERK_TEST_CHECK(none_exit_code == core::kExitClean);
 
     const std::string default_sbom = read_file(default_options.output_path);
