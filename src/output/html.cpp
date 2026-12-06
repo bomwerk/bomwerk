@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "core/file_io.hpp"
 #include "core/json_utils.hpp"
 #include "core/match_coverage.hpp"
+#include "core/pqc.hpp"
 #include "core/text.hpp"
 #include "core/timestamp.hpp"
 #include "core/warning.hpp"
@@ -787,6 +789,42 @@ void append_version_cell(std::string& document, const std::string& version)
   document += escape_html(version);
 }
 
+/// Badge tone per verdict: a missing algorithm is a caveat to act on, not a
+/// vulnerability, so `no` takes the warning tone rather than `bad`.
+const char* pqc_badge_class(core::PqcCapable capable)
+{
+  switch (capable)
+  {
+    case core::PqcCapable::Yes:
+      return "high";
+    case core::PqcCapable::No:
+      return "warn";
+    case core::PqcCapable::Unknown:
+      return "low";
+  }
+  return "low";  // unreachable: all enumerators handled above
+}
+
+/// The Post-quantum cell: the shipped library version's verdict, with the
+/// reason on hover; a dash for a component that is not a known crypto library.
+void append_pqc_cell(std::string& document, const core::Component& component)
+{
+  const std::optional<core::PqcAssessment> assessment =
+      core::assess_pqc(component.name, component.version, component.purl);
+  if (!assessment.has_value())
+  {
+    document += kEmptyPlaceholder;
+    return;
+  }
+  document += "<span class=\"badge ";
+  document += pqc_badge_class(assessment->status);
+  document += "\" title=\"";
+  document += escape_html(assessment->reason);
+  document += "\">";
+  document += core::to_string(assessment->status);
+  document += "</span>";
+}
+
 /// What a row says about the vulnerability run's reach over its component.
 /// A row carries at most ONE of these: the states are exclusive by
 /// construction, so a component can never be tagged both unchecked and checked.
@@ -854,7 +892,7 @@ void append_component_row(std::string& document, const core::Component& componen
     document += "</span>";
   }
   // Column order (identity and trust first): Name, Confidence, Version, PURL,
-  // Supplier, License: identity and trust first, provenance detail after.
+  // Supplier, License, Post-quantum: identity and trust first, detail after.
   document += "</td>\n              <td><span class=\"badge ";
   const char* confidence_label = core::to_string(core::highest_confidence(component));
   document += confidence_label;
@@ -868,6 +906,8 @@ void append_component_row(std::string& document, const core::Component& componen
   document += cell_text_or_dash(component.supplier);
   document += "</td>\n              <td>";
   document += cell_text_or_dash(component.license);
+  document += "</td>\n              <td>";
+  append_pqc_cell(document, component);
   document += "</td>\n            </tr>\n";
 }
 
@@ -892,7 +932,9 @@ void append_components_section(std::string& document,
     document +=
         "        <div class=\"table-wrap\">\n          <table>\n            <thead>\n"
         "              <tr><th>Name</th><th>Confidence</th><th>Version</th><th>PURL</th>"
-        "<th>Supplier</th><th>License</th></tr>\n            </thead>\n            <tbody>\n";
+        "<th>Supplier</th><th>License</th><th title=\"Whether this library version supports "
+        "ML-KEM and ML-DSA\">Post-quantum</th></tr>\n            </thead>\n"
+        "            <tbody>\n";
     for (const core::Component* component : sorted_components)
     {
       std::size_t advisory_count = 0;

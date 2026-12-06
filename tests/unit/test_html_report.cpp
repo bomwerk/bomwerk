@@ -838,6 +838,37 @@ int main()
     BOMWERK_TEST_CHECK(contains(document, "and were not checked"));
   }
 
+  // Given shipped cryptography libraries, when rendered, then the components
+  // table has a Post-quantum column whose cell gives the verdict with its
+  // reason on hover, and a library outside the table shows a dash.
+  {
+    Component ready =
+        make_component("openssl", "3.5.0", "pkg:conan/openssl@3.5.0", Confidence::High);
+    Component old = make_component("mbedtls", "3.6.2", "pkg:conan/mbedtls@3.6.2", Confidence::High);
+    Component pinned =
+        make_component("liboqs", std::string(40, 'd'), "pkg:generic/liboqs@" + std::string(40, 'd'),
+                       Confidence::High);
+    Component plain = make_component("zlib", "1.3.1", "pkg:conan/zlib@1.3.1", Confidence::High);
+    const std::string document = write_html_report({ready, old, pinned, plain}, make_context());
+
+    BOMWERK_TEST_CHECK(contains(document,
+                                "<th>License</th><th title=\"Whether this library "
+                                "version supports ML-KEM and ML-DSA\">Post-quantum</th>"));
+    BOMWERK_TEST_CHECK(contains(document,
+                                "<span class=\"badge high\" title=\"library version "
+                                "supports ML-KEM from OpenSSL 3.5.0"));
+    BOMWERK_TEST_CHECK(contains(document, "\">yes</span>"));
+    BOMWERK_TEST_CHECK(contains(document,
+                                "<span class=\"badge warn\" title=\"no Mbed TLS 4.3.0 "
+                                "or earlier release supports ML-KEM"));
+    BOMWERK_TEST_CHECK(contains(document, "\">no</span>"));
+    BOMWERK_TEST_CHECK(contains(document, "is not a release number"));
+    BOMWERK_TEST_CHECK(contains(document, "\">unknown</span>"));
+    // Never a product-level claim.
+    BOMWERK_TEST_CHECK(!contains(document, "quantum-safe"));
+    BOMWERK_TEST_CHECK(!contains(document, "quantum safe"));
+  }
+
   std::puts("test_html_report: OK");
   return 0;
 }
