@@ -151,6 +151,7 @@ add_library(bomwerk_core
   src/core/model.cpp
   src/core/name_list.cpp
   src/core/percent.cpp
+  src/core/pqc.cpp
   src/core/purl.cpp
   src/core/scan_config.cpp
   src/core/sha256.cpp
@@ -383,7 +384,7 @@ foreach(bomwerk_test_name IN ITEMS model manifest_names sbom_format exclusions n
                                   uuid base64 build_variables xml_scan sha256
                                   cvss git_config git_dir git_index git_url scan_config
                                   unparsed_manifests yaml_subset warning_code warning_console_format
-                                  byte_cursor atomic_file)
+                                  byte_cursor atomic_file pqc)
   bomwerk_add_test(${bomwerk_test_name})
 endforeach()
 
