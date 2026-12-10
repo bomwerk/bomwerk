@@ -141,6 +141,7 @@ cannot fix.
 | `BW-OBSERVE-012` | A link argument did not resolve to a file bomwerk observed |
 | `BW-OBSERVE-013` | An auto-detected build trace could not be applied |
 | `BW-OBSERVE-014` | A build trace judged zero components as used |
+| `BW-OBSERVE-015` | The build trace does not cover the build; nothing was judged unused |
 
 ### `binscan` (ELF/`ar` reader)
 

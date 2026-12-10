@@ -1,6 +1,8 @@
 #pragma once
+#include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "core/model.hpp"
@@ -31,6 +33,11 @@ struct ObserveTraceApplication
   observe::UsedSetSummary summary;
   observe::CompileMap compile_map;
   observe::LinkMap link_map;
+  /// Set when the trace does not cover the build (`assess_trace_coverage`):
+  /// no component was judged, every one keeps `used_in_build == true`, and a
+  /// BW-OBSERVE-015 warning carrying this text is already in the result.
+  std::optional<std::string> coverage_gap;
+  std::size_t kept_unjudged = 0;  ///< rooted components kept because of `coverage_gap`
 };
 
 /// Resolve the trace `scan` should use. An explicit `--trace` wins, followed
@@ -47,7 +54,9 @@ struct ObserveTraceApplication
 /// set each rooted component's used_in_build verdict. Call only after
 /// core::merge_all. An empty/unreadable trace returns `complete == false` and
 /// leaves the components untouched so a missing observation can never turn
-/// every located dependency into a false unused claim.
+/// every located dependency into a false unused claim. A readable trace that
+/// does not cover the build (no link or archive step) returns `complete ==
+/// true` with `coverage_gap` set, and likewise leaves every verdict alone.
 ///
 /// Warnings from every producer step are preserved in deterministic pipeline
 /// order. Never throws across the CLI boundary (rule 1).

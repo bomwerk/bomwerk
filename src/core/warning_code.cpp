@@ -332,6 +332,12 @@ const WarningCodeInfo& warning_code_info(WarningCode code)
                                              "a build trace judged zero components as used"};
       return kInfo;
     }
+    case WarningCode::kObserveTraceDoesNotCoverBuild:
+    {
+      static constexpr WarningCodeInfo kInfo{
+          "BW-OBSERVE-015", "the build trace does not cover the build; nothing was judged unused"};
+      return kInfo;
+    }
     case WarningCode::kBinaryUnreadable:
     {
       static constexpr WarningCodeInfo kInfo{"BW-BINSCAN-001",

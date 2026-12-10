@@ -55,7 +55,11 @@ constexpr int kSummaryLabelWidth = 16;
 /// this listing must never do is print "used" beside a component the trimmed
 /// SBOM went on to drop. The map is consulted only for the parenthetical
 /// detail, which is cosmetic.
-void print_component_verdict(const core::Component& component, const observe::CompileMap& map)
+///
+/// `judged == false` is the coverage-gap case: nothing was decided, so the
+/// verdict reads "kept" rather than a "used" the trace never showed.
+void print_component_verdict(const core::Component& component, const observe::CompileMap& map,
+                             bool judged)
 {
   const std::string identity = component.purl.empty() ? component.name : component.purl;
   // Through the same normalizer `component_roots_of` keyed the map with: an
@@ -81,8 +85,8 @@ void print_component_verdict(const core::Component& component, const observe::Co
       qualifier = " (headers only)";
     }
   }
-  std::printf("  - %-44s %-8s %s%s\n", identity.c_str(),
-              component.used_in_build ? "used" : "UNUSED", root.generic_string().c_str(),
+  const char* verdict = !judged ? "kept" : (component.used_in_build ? "used" : "UNUSED");
+  std::printf("  - %-44s %-8s %s%s\n", identity.c_str(), verdict, root.generic_string().c_str(),
               qualifier.c_str());
 }
 
@@ -119,7 +123,8 @@ CLI::App* register_trim_command(CLI::App& application, TrimOptions& options)
       ->capture_default_str()
       ->check(CLI::ExistingDirectory);
   trim_command->add_option("-o,--output", options.output_path,
-                           "Write a CycloneDX SBOM with the proven-unused components dropped "
+                           "Write a CycloneDX SBOM with the proven-unused components dropped; "
+                           "drops nothing when the trace shows no link or archive step "
                            "(default: report only, write nothing)");
   trim_command->add_option(
       "--html", options.html_report_path,
@@ -189,8 +194,21 @@ int run_trim(const TrimOptions& options)
               compile_map.compile_invocations, compile_map.compiled_sources.size());
   std::printf("%-*s %zu link invocation(s), %zu unresolved -l<name>\n", kSummaryLabelWidth,
               "links:", link_map.link_invocations, link_map.unresolved_library_names);
-  std::printf("%-*s %zu of %zu located components compiled, linked, or included\n",
-              kSummaryLabelWidth, "used:", summary.used, summary.judged);
+  const bool judged = !trace_application.value.coverage_gap.has_value();
+  if (judged)
+  {
+    std::printf("%-*s %zu of %zu located components compiled, linked, or included\n",
+                kSummaryLabelWidth, "used:", summary.used, summary.judged);
+  }
+  else
+  {
+    // The warning carries the full reason; this line is what an operator
+    // skimming the summary must not miss: nothing here was proven unused.
+    std::printf(
+        "%-*s %zu located components, none judged: the trace shows no link or archive "
+        "step\n",
+        kSummaryLabelWidth, "kept:", trace_application.value.kept_unjudged);
+  }
 
   if (!options.quiet)
   {
@@ -198,7 +216,7 @@ int run_trim(const TrimOptions& options)
     {
       if (!component.root.empty())
       {
-        print_component_verdict(component, compile_map);
+        print_component_verdict(component, compile_map, judged);
       }
     }
   }
@@ -220,7 +238,9 @@ int run_trim(const TrimOptions& options)
                 options.root_directory.string().c_str());
   }
 
-  if (summary.judged == 0)
+  // Under a coverage gap nothing was judged on purpose, and BW-OBSERVE-015
+  // already says why; "no rooted components" would be a second, wrong reason.
+  if (judged && summary.judged == 0)
   {
     recorder.record(core::WarningCode::kObserveNoRootedComponents, kNoRootedComponentsExplanation);
   }
@@ -252,7 +272,8 @@ int run_trim(const TrimOptions& options)
     report_context.release_meta = release_meta;
     report_context.scanned_root = options.root_directory.string();
     report_context.scan_file_count_available = false;
-    report_context.build_trace_applied = true;
+    // A trace that judged nothing must not make the report claim build usage.
+    report_context.build_trace_applied = judged;
     report_context.vulnerability_check_enabled = false;
     report_context.vulnerability_check_applicable = false;
     report_context.warnings = recorder.collected();

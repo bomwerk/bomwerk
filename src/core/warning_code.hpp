@@ -92,6 +92,8 @@ enum class WarningCode
   kObserveAutoDetectedTraceUnusable,  ///< an auto-detected (not operator-selected) trace could
                                       ///< not be applied; the scan proceeds without it
   kObserveNoRootedComponents,         ///< a trace applied cleanly but judged zero components used
+  kObserveTraceDoesNotCoverBuild,     ///< the trace shows no link or archive step, so nothing
+                                      ///< was judged unused and every component was kept
 
   // --- binscan (ELF/ar reader) -------------------------------------------------------
   kBinaryUnreadable,

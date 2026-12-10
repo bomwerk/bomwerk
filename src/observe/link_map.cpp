@@ -454,6 +454,14 @@ core::Result<LinkMap> map_links_to_roots(const std::vector<TraceRecord>& records
 
   for (const TraceRecord& record : records)
   {
+    if (record.tool == kArchiveToolName)
+    {
+      // Counted, not scanned: an archive is a product of the build (what
+      // `assess_trace_coverage` asks about), but archiving alone is never
+      // evidence that a component reached anything.
+      ++outcome.value.archive_invocations;
+      continue;
+    }
     if (!is_link_mode_invocation(record))
     {
       continue;
@@ -514,12 +522,11 @@ core::Result<LinkMap> map_links_to_roots(const std::vector<TraceRecord>& records
     }
   }
 
-  // No warning for zero link invocations: unlike the compile scan's "zero compiler
-  // invocations" (a real anomaly: an empty or misconfigured trace), a trace
-  // with no link-mode records is the normal state for plenty of valid
-  // builds (a static-library-only target, an object-only CMake target, a
-  // trace scoped to just the compile phase). Warning here would degrade
-  // trim's exit code for entirely healthy traces far more often than not.
+  // No warning for zero link invocations here: a trace with no link-mode
+  // records is the normal state for a static-library-only target, and this
+  // function only maps evidence. Whether the trace covers enough of the build
+  // to call anything unused is `assess_trace_coverage`'s question, asked once
+  // by the caller with both maps in hand.
   if (outcome.value.unresolved_library_names > 0)
   {
     outcome.warn(

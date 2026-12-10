@@ -1052,6 +1052,12 @@ int run_scan_ignoring_fail_on(const ScanOptions& parsed_options)
                      "no usable records in auto-detected trace " +
                          resolved_trace_path.value->string() + "; build usage was not applied");
     }
+    else if (application.value.coverage_gap.has_value())
+    {
+      // Read, but it cannot back an "unused" claim: BW-OBSERVE-015 is already
+      // recorded above, every component keeps its default verdict, and the
+      // summary and report stay as if no trace had been applied.
+    }
     else
     {
       trace_application = std::move(application.value);

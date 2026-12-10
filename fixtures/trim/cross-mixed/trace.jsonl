@@ -1,0 +1,1 @@
+{"argv":["clang","-c","tools/gen.c","-o","/tmp/gen.o"],"cwd":"@FIXTURE_ROOT@/tree","pid":101,"tool":"clang"}

@@ -1,0 +1,39 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "11111111-1111-5111-9111-111111111111",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "third_party/cjson"
+          }
+        ]
+      },
+      "name": "cjson",
+      "purl": "pkg:generic/cjson@1.7.15",
+      "type": "library",
+      "version": "1.7.15"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "name": "firmware",
+      "type": "application",
+      "version": "1.0.0"
+    },
+    "timestamp": "2025-01-01T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "name": "bomwerk",
+          "type": "application",
+          "version": "0.1.0"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:55555555-5555-5555-9555-555555555555",
+  "specVersion": "1.6",
+  "version": 1
+}

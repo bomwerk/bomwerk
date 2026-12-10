@@ -10,8 +10,10 @@
 #include <utility>
 #include <vector>
 
+#include "core/file_index.hpp"
 #include "core/warning_code.hpp"
 #include "observe/shim_names.hpp"
+#include "observe/trace_coverage.hpp"
 #include "observe/trace_read.hpp"
 
 namespace fs = std::filesystem;
@@ -115,7 +117,31 @@ core::Result<ObserveTraceApplication> apply_observe_trace(const fs::path& trace_
   }
 
   observe::merge_link_evidence(compile_map.value, link_map.value);
-  result.value.summary = observe::mark_used_in_build(components, compile_map.value);
+  const observe::TraceCoverage coverage =
+      observe::assess_trace_coverage(compile_map.value, link_map.value);
+  if (coverage.covers_build)
+  {
+    result.value.summary = observe::mark_used_in_build(components, compile_map.value);
+  }
+  else
+  {
+    // Nothing is judged, so nothing can be dropped: every component keeps its
+    // default `used_in_build == true`. The rooted ones are counted as not
+    // judged so no summary line can read "0 of N used".
+    for (const core::Component& component : components)
+    {
+      if (core::normalized_subtree_path(component.root).empty())
+      {
+        ++result.value.summary.not_judgeable;
+      }
+      else
+      {
+        ++result.value.kept_unjudged;
+      }
+    }
+    result.warn(core::WarningCode::kObserveTraceDoesNotCoverBuild, coverage.gap_reason);
+    result.value.coverage_gap = coverage.gap_reason;
+  }
   result.value.compile_map = std::move(compile_map.value);
   result.value.link_map = std::move(link_map.value);
   return result;
