@@ -14,7 +14,8 @@ OPTIONS:
                               JSONL trace recorded by `bomwerk observe`
           --root TEXT:DIR [.]  
                               The repository the SBOM describes
-  -o,     --output TEXT       Write a CycloneDX SBOM with the proven-unused components dropped
+  -o,     --output TEXT       Write a CycloneDX SBOM with the proven-unused components dropped;
+                              drops nothing when the trace shows no link or archive step
                               (default: report only, write nothing)
           --html TEXT         Write a self-contained HTML report with the unused-component
                               count and detail

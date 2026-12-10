@@ -87,6 +87,7 @@ struct LinkMap
 {
   std::map<std::filesystem::path, ComponentUsage> usage_by_root;  ///< every root asked about
   std::size_t link_invocations = 0;           ///< trace records classified link-mode
+  std::size_t archive_invocations = 0;        ///< trace records from the archiver
   std::size_t unresolved_library_names = 0;   ///< -lNAME matching no file in any -L
   std::size_t unexpanded_response_files = 0;  ///< `@file` arguments not followed
 };
