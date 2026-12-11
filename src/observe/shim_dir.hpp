@@ -1,5 +1,7 @@
 #pragma once
+#include <cstddef>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,12 +32,27 @@ struct ShimSetup
     std::string_view tool_name, std::string_view search_path,
     const std::filesystem::path& excluded_directory);
 
+/// Most toolchain tools `discover_toolchain_tools` returns. Far above any real
+/// machine (a Debian host with three cross toolchains has a few dozen).
+inline constexpr std::size_t kMaxDiscoveredToolchainTools = 256;
+
+/// Every executable on `search_path` whose name `classify_tool_name` gives a
+/// family and that is not one of `kShimmedToolNames`: prefixed and versioned
+/// toolchains such as `arm-none-eabi-gcc`, `x86_64-linux-gnu-g++-12`,
+/// `ld.lld`. Keyed by name, mapped to the first match on PATH.
+/// `excluded_directory` is skipped for the same reason as in
+/// `find_executable_in_path`. Unreadable PATH entries are skipped silently;
+/// past `kMaxDiscoveredToolchainTools` the rest are dropped with a warning.
+[[nodiscard]] core::Result<std::map<std::string, std::filesystem::path>> discover_toolchain_tools(
+    std::string_view search_path, const std::filesystem::path& excluded_directory);
+
 /// Path of the `bomwerk-shim` executable shipped beside this binary.
 /// `BOMWERK_SHIM_BINARY` overrides it (used by tests and unusual installs).
 /// Empty when it cannot be located.
 [[nodiscard]] std::filesystem::path locate_shim_binary();
 
-/// Create or refresh `shim_directory`: one symlink per resolvable tool plus a
+/// Create or refresh `shim_directory`: one symlink per resolvable tool (the
+/// fixed `kShimmedToolNames`, then `discover_toolchain_tools`) plus a
 /// `<tool>.real` sidecar recording the real absolute path, and build the
 /// environment overlay (PATH prefix, CC/CXX/LD/AR, BOMWERK_TRACE and one
 /// BOMWERK_REAL_* per shimmed tool).

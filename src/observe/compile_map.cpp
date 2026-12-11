@@ -11,6 +11,7 @@
 #include "core/file_index.hpp"
 #include "core/text.hpp"
 #include "core/warning_code.hpp"
+#include "observe/shim_names.hpp"
 
 namespace fs = std::filesystem;
 
@@ -21,12 +22,6 @@ using core::contains;
 
 namespace
 {
-
-/// Compiler drivers whose command line names source files. A subset of
-/// `kShimmedToolNames` on purpose: `ld` and `ar` are shimmed too, but their
-/// arguments are objects and archives, not sources.
-constexpr std::array<std::string_view, 6> kCompilerToolNames{"cc",  "c++",   "gcc",
-                                                             "g++", "clang", "clang++"};
 
 /// Suffixes a compiler driver treats as a translation unit. Compared
 /// lower-cased, so gcc's `.C`/`.S` (C++ and preprocessed assembly) and a
@@ -58,9 +53,6 @@ constexpr char kResponseFilePrefix = '@';
 /// The single-dash argument meaning "read the translation unit from stdin".
 /// There is no path to attribute, so it is skipped rather than resolved.
 constexpr std::string_view kStdinArgument = "-";
-
-/// The bare linker's own tool name, as `kShimmedToolNames` spells it.
-constexpr std::string_view kBareLinkerToolName = "ld";
 
 /// Options that stop a compiler driver before it links: with any of these
 /// present, the invocation is a compile (the compile scan's evidence), not a link (the link
@@ -226,12 +218,12 @@ void keep_lowest(fs::path& kept, const fs::path& candidate)
 
 bool is_compiler_tool_name(std::string_view tool_name)
 {
-  return contains(kCompilerToolNames, tool_name);
+  return classify_tool_name(tool_name) == ToolFamily::CompilerDriver;
 }
 
 bool is_link_mode_invocation(const TraceRecord& record)
 {
-  if (record.tool == kBareLinkerToolName)
+  if (classify_tool_name(record.tool) == ToolFamily::Linker)
   {
     return true;
   }

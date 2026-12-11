@@ -1,0 +1,50 @@
+{
+  "_comment": [
+    "T138: the cross-mixed build again, with arm-none-eabi-gcc wrapped.",
+    "",
+    "trace.jsonl is what observe records for tree/build.sh once it shims",
+    "prefixed toolchains: the host clang -c, the cross compile of cJSON.c and",
+    "the cross link of main.c with it. The link line names main.c directly, so",
+    "it is link-mode, not a compile: 2 compile invocations, 3 in-tree sources.",
+    "",
+    "cjson   cJSON.c cross compiled                 -> used",
+    "orphan  in the tree, never compiled            -> UNUSED, and dropped",
+    "",
+    "The /tmp objects lie outside the tree and are not link evidence; cjson is",
+    "used on its compiled source. Hand-authored, deliberately not",
+    "machine-blessed (see fixtures/trim/)."
+  ],
+  "exit_code": 0,
+  "compile_invocations": 2,
+  "in_tree_sources": 3,
+  "out_of_tree_sources": 0,
+  "link_invocations": 1,
+  "unresolved_library_names": 0,
+  "judged": 2,
+  "used": 1,
+  "not_judged": 0,
+  "verdicts": {
+    "pkg:generic/cjson@1.7.15": "used",
+    "pkg:generic/orphan@0.1.0": "UNUSED"
+  },
+  "qualifiers": {
+    "pkg:generic/cjson@1.7.15": "(1 sources)"
+  },
+  "trimmed_purls": [
+    "pkg:generic/cjson@1.7.15"
+  ],
+  "product_name": "firmware",
+  "unused_report": {
+    "count": 1,
+    "trim_identities": [
+      "pkg:generic/orphan@0.1.0"
+    ],
+    "scan_identities": [
+      "pkg:generic/orphan"
+    ],
+    "roots": [
+      "third_party/orphan"
+    ]
+  },
+  "discovery_checks": false
+}

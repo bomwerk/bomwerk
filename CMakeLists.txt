@@ -495,6 +495,7 @@ bomwerk_add_test(compile_map bomwerk_observe)
 # does.
 bomwerk_add_test(link_map bomwerk_observe)
 bomwerk_add_test(trace_coverage bomwerk_observe)
+bomwerk_add_test(shim_dir bomwerk_observe)
 
 # The binary pass. byte_cursor (core, registered with the core-only tests
 # above) is tested on its own because it is the one type these readers and
@@ -909,6 +910,14 @@ if(Python3_Interpreter_FOUND)
             $<TARGET_FILE:bomwerk-shim>
             ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/observe/hello-cmake
             ${CMAKE_COMMAND})
+  # A cross toolchain called by its prefixed name (arm-none-eabi-gcc) must be
+  # shimmed and recorded under that name. Stand-in scripts exec the host cc and
+  # ar, so no cross toolchain is needed on the CI host.
+  add_test(NAME observe_cross_toolchain
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_observe_cross_case.py
+            $<TARGET_FILE:bomwerk>
+            $<TARGET_FILE:bomwerk-shim>)
 
   # The trim acceptance check: the used-set is correct on a fixture and the same
   # answer reaches trim's and scan's HTML reports. The unit tests cover the
@@ -939,6 +948,12 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_trim_case.py
             $<TARGET_FILE:bomwerk>
             ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trim/cross-mixed)
+  # The same build with the cross compiler recorded: cjson used, orphan dropped.
+  add_test(NAME trim_cross_full
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_trim_case.py
+            $<TARGET_FILE:bomwerk>
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trim/cross-full)
 
   # The binary pass acceptance check: dynamic dependencies appear as Binary evidence. The unit
   # tests cover the byte-level readers and the attribution separately; only
@@ -980,6 +995,7 @@ else()
   # machine.
   message(WARNING "python3 not found: skipping "
                   "cyclonedx_schema_validation, golden_*, purl_spec_*, observe_cmake_build, "
+                  "observe_cross_toolchain, trim_cross_full, "
                   "trim_used_set, trim_nightmare_config_a/b, trim_cross_mixed, binscan_dynamic_deps and "
                   "interop_sbom_tools ctests "
                   "(CI always has it)")

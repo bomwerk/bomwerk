@@ -13,6 +13,14 @@ contained the paid extension's source.
 ## [Unreleased]
 
 ### Added
+- `observe` records cross and versioned toolchains. Besides `cc`, `gcc`,
+  `clang`, `ld`, `ar` and their C++ forms, it now wraps every compiler driver,
+  linker and archiver on PATH whose name adds a target prefix or a version
+  (`arm-none-eabi-gcc`, `riscv64-unknown-elf-g++`, `gcc-12`, `ld.lld`,
+  `llvm-ar`), and `trim`, `scan --trace` and `binscan` read those records like
+  their bare forms. A firmware build calling `arm-none-eabi-gcc` by name is
+  now recorded, so `trim` sees the libraries the firmware compiles and links
+  instead of an empty trace (T138).
 - Each cryptography library a release ships carries `bomwerk:pqc-capable`
   (`yes`, `no` or `unknown`) and a reason in the CycloneDX SBOM, and the HTML
   report shows it in a Post-quantum column: whether that library version

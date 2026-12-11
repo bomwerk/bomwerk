@@ -4,9 +4,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
+#include <iterator>
+#include <map>
+#include <set>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "core/atomic_file.hpp"
 #include "core/warning_code.hpp"
@@ -105,17 +111,18 @@ bool write_real_tool_sidecar(const fs::path& shim_path, const fs::path& real_too
   return core::write_file_atomically(sidecar_path, real_tool_path.string() + '\n').written;
 }
 
-}  // namespace
-
-fs::path find_executable_in_path(std::string_view tool_name, std::string_view search_path,
-                                 const fs::path& excluded_directory)
+/// The directories of a PATH-style `search_path`, in order, minus empty
+/// entries and `excluded_directory`.
+///
+/// An empty PATH entry means "current directory" to a shell; resolving a
+/// compiler out of the scanned tree's cwd is never what we want here. The
+/// exclusion is the shim directory itself: never resolve a shim as its own
+/// real tool.
+std::vector<fs::path> search_directories(std::string_view search_path,
+                                         const fs::path& excluded_directory)
 {
-  if (tool_name.empty())
-  {
-    return fs::path();
-  }
   const fs::path normalized_exclusion = normalized_directory(excluded_directory);
-
+  std::vector<fs::path> directories;
   std::size_t entry_start = 0;
   while (entry_start <= search_path.size())
   {
@@ -127,9 +134,6 @@ fs::path find_executable_in_path(std::string_view tool_name, std::string_view se
     const std::string_view entry =
         search_path.substr(entry_start, separator_position - entry_start);
     entry_start = separator_position + 1;
-
-    // An empty PATH entry means "current directory" to a shell; resolving a
-    // compiler out of the scanned tree's cwd is never what we want here.
     if (entry.empty())
     {
       continue;
@@ -137,8 +141,24 @@ fs::path find_executable_in_path(std::string_view tool_name, std::string_view se
     const fs::path directory(entry);
     if (normalized_directory(directory) == normalized_exclusion)
     {
-      continue;  // never resolve a shim as its own real tool
+      continue;
     }
+    directories.push_back(directory);
+  }
+  return directories;
+}
+
+}  // namespace
+
+fs::path find_executable_in_path(std::string_view tool_name, std::string_view search_path,
+                                 const fs::path& excluded_directory)
+{
+  if (tool_name.empty())
+  {
+    return fs::path();
+  }
+  for (const fs::path& directory : search_directories(search_path, excluded_directory))
+  {
     const fs::path candidate = directory / tool_name;
     if (is_executable_file(candidate))
     {
@@ -146,6 +166,59 @@ fs::path find_executable_in_path(std::string_view tool_name, std::string_view se
     }
   }
   return fs::path();
+}
+
+core::Result<std::map<std::string, fs::path>> discover_toolchain_tools(
+    std::string_view search_path, const fs::path& excluded_directory)
+{
+  core::Result<std::map<std::string, fs::path>> outcome;
+  std::map<std::string, fs::path> found;
+  for (const fs::path& directory : search_directories(search_path, excluded_directory))
+  {
+    std::error_code error;
+    fs::directory_iterator entries(directory, fs::directory_options::skip_permission_denied, error);
+    if (error)
+    {
+      continue;  // a PATH entry that does not exist is normal, not degraded
+    }
+    for (; entries != fs::directory_iterator(); entries.increment(error))
+    {
+      if (error)
+      {
+        break;
+      }
+      const std::string name = entries->path().filename().string();
+      // First on PATH wins, the same answer a shell would give; the fixed
+      // names are resolved separately by find_executable_in_path.
+      if (found.count(name) != 0 || is_shimmed_tool_name(name) ||
+          classify_tool_name(name) == ToolFamily::None)
+      {
+        continue;
+      }
+      if (is_executable_file(entries->path()))
+      {
+        found.emplace(name, entries->path());
+      }
+    }
+  }
+
+  // The map is sorted by name, so the cap keeps the same tools on every run
+  // (rule 3). It exists only so a PATH full of toolchains cannot turn the
+  // shim directory into thousands of symlinks.
+  if (found.size() > kMaxDiscoveredToolchainTools)
+  {
+    const std::size_t skipped = found.size() - kMaxDiscoveredToolchainTools;
+    auto first_skipped = found.begin();
+    std::advance(first_skipped, kMaxDiscoveredToolchainTools);
+    outcome.warn(core::WarningCode::kObserveShimCreationFailed,
+                 std::to_string(skipped) + " toolchain tool(s) on PATH were not shimmed, from " +
+                     first_skipped->first + " on: more than " +
+                     std::to_string(kMaxDiscoveredToolchainTools) +
+                     " were found, and a build that calls one is not recorded");
+    found.erase(first_skipped, found.end());
+  }
+  outcome.value = std::move(found);
+  return outcome;
 }
 
 fs::path locate_shim_binary()
@@ -199,6 +272,10 @@ core::Result<ShimSetup> prepare_shim_directory(const fs::path& shim_directory,
     outcome.value.trace_path = trace_path;
   }
 
+  // The fixed names first, then every prefixed or versioned toolchain tool
+  // found on PATH (`arm-none-eabi-gcc`, `gcc-12`, `ld.lld`), so a cross build
+  // invoking its compiler by name is recorded like a host build.
+  std::vector<std::pair<std::string, fs::path>> tools_to_shim;
   for (const std::string_view tool_name : kShimmedToolNames)
   {
     const fs::path real_tool_path =
@@ -206,6 +283,30 @@ core::Result<ShimSetup> prepare_shim_directory(const fs::path& shim_directory,
     if (real_tool_path.empty())
     {
       continue;  // absent tool: normal, not degraded
+    }
+    tools_to_shim.emplace_back(std::string(tool_name), real_tool_path);
+  }
+  core::Result<std::map<std::string, fs::path>> discovered =
+      discover_toolchain_tools(search_path, outcome.value.shim_directory);
+  outcome.warnings.insert(outcome.warnings.end(), discovered.warnings.begin(),
+                          discovered.warnings.end());
+  for (const auto& [tool_name, real_tool_path] : discovered.value)
+  {
+    tools_to_shim.emplace_back(tool_name, real_tool_path);
+  }
+
+  // Two names mapping to one BOMWERK_REAL_* variable (`a-gcc` and `a.gcc`)
+  // would point one shim at the other's tool. The first keeps the variable.
+  std::set<std::string> used_variable_names;
+  for (const auto& [tool_name, real_tool_path] : tools_to_shim)
+  {
+    const std::string variable_name = shim_env_var_name(tool_name);
+    if (!used_variable_names.insert(variable_name).second)
+    {
+      outcome.warn(core::WarningCode::kObserveShimCreationFailed,
+                   "cannot shim " + tool_name + ": its variable " + variable_name +
+                       " is already taken by another tool");
+      continue;
     }
 
     const fs::path shim_path = outcome.value.shim_directory / tool_name;
@@ -224,8 +325,7 @@ core::Result<ShimSetup> prepare_shim_directory(const fs::path& shim_directory,
                        "; a later build outside `bomwerk observe` would fail on this shim");
     }
 
-    outcome.value.environment_overlay.push_back(shim_env_var_name(tool_name) + "=" +
-                                                real_tool_path.string());
+    outcome.value.environment_overlay.push_back(variable_name + "=" + real_tool_path.string());
     outcome.value.shimmed_tool_names.emplace_back(tool_name);
   }
 

@@ -25,10 +25,10 @@ struct TraceCoverage
 /// unused and was dropped with exit 0.
 ///
 /// The check is deliberately coarse. A recorded link proves that SOME product
-/// was made, not that the one the SBOM describes was; a cross compiler called
-/// by absolute path beside a wrapped host link still passes. It catches the
-/// silent case that needs no further evidence, and a trace that fails it costs
-/// the operator a kept component, never a dropped one.
+/// was made, not that the one the SBOM describes was; a compiler called by
+/// absolute path from outside PATH, beside a wrapped host link, still passes.
+/// It catches the silent case that needs no further evidence, and a trace
+/// that fails it costs the operator a kept component, never a dropped one.
 ///
 /// The one place this is decided: trim and `scan --trace` both ask here.
 [[nodiscard]] TraceCoverage assess_trace_coverage(const CompileMap& compile_map,

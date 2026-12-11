@@ -288,11 +288,14 @@ inside.
   coverage line tells you when that is the case instead of hiding it.
 - Conan and vcpkg have no OSV ecosystem, so those components are only matched
   with `--cpe-fallback`, at lower confidence.
-- `observe` supports GCC and Clang toolchains on Linux and macOS today. It sees
-  the tools a build runs by these names through PATH: `cc`, `c++`, `gcc`, `g++`,
-  `clang`, `clang++`, `ld`, `ar`. A cross toolchain (`arm-none-eabi-gcc`) or a
-  compiler called by absolute path is not recorded; when that leaves the trace
-  with no link or archive step, `trim` keeps every component.
+- `observe` supports GCC and Clang toolchains on Linux and macOS today. It
+  records the compilers, linkers and archivers a build runs by name through
+  PATH: `cc`, `gcc`, `clang`, `ld`, `ar` and their C++ forms, and the same with
+  a target prefix or version (`arm-none-eabi-gcc`, `riscv64-unknown-elf-g++`,
+  `gcc-12`, `ld.lld`). A compiler called by absolute path from a directory not
+  on PATH is not recorded: put the toolchain's `bin` directory on PATH. When
+  that leaves the trace with no link or archive step, `trim` keeps every
+  component.
 - Component-to-component dependency edges are not recorded yet; the SBOM's
   `dependencies` section carries the root relationship only.
 
