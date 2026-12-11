@@ -492,6 +492,24 @@ int main()
     BOMWERK_TEST_CHECK(!artifacts.warnings.empty());
   }
 
+  // Given a cross build's archive and link steps, when mapped and collected,
+  // then the prefixed archiver is counted and its archive collected, and the
+  // prefixed driver's link is a link: the same as `ar` and `cc`.
+  {
+    const std::vector<TraceRecord> records{
+        link_record({"arm-none-eabi-ar", "rcs", "libcjson.a", "cJSON.o"}),
+        link_record({"arm-none-eabi-gcc", "--specs=nosys.specs", "-o", "firmware.elf", "main.o",
+                     "libcjson.a"}),
+    };
+    const Result<LinkMap> links = map_links_to_roots(records, kRepositoryRoot, {});
+    BOMWERK_TEST_CHECK(links.value.archive_invocations == 1);
+    BOMWERK_TEST_CHECK(links.value.link_invocations == 1);
+
+    const Result<BuildArtifacts> artifacts = collect_build_artifacts(records, kRepositoryRoot);
+    BOMWERK_TEST_CHECK(artifacts.value.archive_outputs.count("build/libcjson.a") == 1);
+    BOMWERK_TEST_CHECK(artifacts.value.link_outputs.count("build/firmware.elf") == 1);
+  }
+
   std::puts("test_link_map: OK");
   return 0;
 }

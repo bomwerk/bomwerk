@@ -1,0 +1,33 @@
+{
+  "_comment": [
+    "T138: a mixed build whose trace does not cover the firmware.",
+    "",
+    "tree/build.sh is the build: a host tool compiled by a wrapped `clang -c`,",
+    "then cJSON and main.c compiled and linked by arm-none-eabi-gcc. Before",
+    "T138 observe did not wrap the cross compiler, so trace.jsonl holds only the",
+    "clang line: 1 compile, 0 links. The firmware links cJSON, yet trim used to",
+    "print it UNUSED, drop it and exit 0.",
+    "",
+    "cjson  compiled and linked into firmware.elf, unseen -> kept, not judged",
+    "",
+    "A trace with no link or archive step cannot show what reached the product,",
+    "so nothing is judged: cjson is listed `kept`, the trimmed SBOM drops",
+    "nothing, BW-OBSERVE-015 says why, and both trim and scan --trace exit 1.",
+    "Hand-authored, deliberately not machine-blessed (see fixtures/trim/)."
+  ],
+  "coverage_gap": true,
+  "exit_code": 1,
+  "warning_code": "BW-OBSERVE-015",
+  "compile_invocations": 1,
+  "in_tree_sources": 1,
+  "link_invocations": 0,
+  "kept": 1,
+  "not_judged": 0,
+  "verdicts": {
+    "pkg:generic/cjson@1.7.15": "kept"
+  },
+  "trimmed_purls": [
+    "pkg:generic/cjson@1.7.15"
+  ],
+  "product_name": "firmware"
+}

@@ -251,6 +251,7 @@ add_library(bomwerk_observe
   src/observe/run_build.cpp
   src/observe/shim_dir.cpp
   src/observe/trace_check.cpp
+  src/observe/trace_coverage.cpp
   src/observe/trace_read.cpp)
 target_link_libraries(bomwerk_observe
   PUBLIC bomwerk_core bomwerk_observe_trace
@@ -493,6 +494,8 @@ bomwerk_add_test(compile_map bomwerk_observe)
 # records and needs no JSON, which is why it links exactly what compile_map
 # does.
 bomwerk_add_test(link_map bomwerk_observe)
+bomwerk_add_test(trace_coverage bomwerk_observe)
+bomwerk_add_test(shim_dir bomwerk_observe)
 
 # The binary pass. byte_cursor (core, registered with the core-only tests
 # above) is tested on its own because it is the one type these readers and
@@ -907,6 +910,14 @@ if(Python3_Interpreter_FOUND)
             $<TARGET_FILE:bomwerk-shim>
             ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/observe/hello-cmake
             ${CMAKE_COMMAND})
+  # A cross toolchain called by its prefixed name (arm-none-eabi-gcc) must be
+  # shimmed and recorded under that name. Stand-in scripts exec the host cc and
+  # ar, so no cross toolchain is needed on the CI host.
+  add_test(NAME observe_cross_toolchain
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_observe_cross_case.py
+            $<TARGET_FILE:bomwerk>
+            $<TARGET_FILE:bomwerk-shim>)
 
   # The trim acceptance check: the used-set is correct on a fixture and the same
   # answer reaches trim's and scan's HTML reports. The unit tests cover the
@@ -930,6 +941,19 @@ if(Python3_Interpreter_FOUND)
               $<TARGET_FILE:bomwerk>
               ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trim/nightmare-config-${nightmare_configuration})
   endforeach()
+  # A mixed build whose cross compiler observe did not see: the trace holds a
+  # host compile and no link, so trim must judge nothing and drop nothing.
+  add_test(NAME trim_cross_mixed
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_trim_case.py
+            $<TARGET_FILE:bomwerk>
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trim/cross-mixed)
+  # The same build with the cross compiler recorded: cjson used, orphan dropped.
+  add_test(NAME trim_cross_full
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_trim_case.py
+            $<TARGET_FILE:bomwerk>
+            ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/trim/cross-full)
 
   # The binary pass acceptance check: dynamic dependencies appear as Binary evidence. The unit
   # tests cover the byte-level readers and the attribution separately; only
@@ -971,7 +995,8 @@ else()
   # machine.
   message(WARNING "python3 not found: skipping "
                   "cyclonedx_schema_validation, golden_*, purl_spec_*, observe_cmake_build, "
-                  "trim_used_set, trim_nightmare_config_a/b, binscan_dynamic_deps and "
+                  "observe_cross_toolchain, trim_cross_full, "
+                  "trim_used_set, trim_nightmare_config_a/b, trim_cross_mixed, binscan_dynamic_deps and "
                   "interop_sbom_tools ctests "
                   "(CI always has it)")
 endif()

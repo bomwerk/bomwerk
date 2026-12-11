@@ -35,15 +35,19 @@ constexpr const char* kDefaultShimDirectory = ".bomwerk/shims";
 /// How the trace is named when it cannot be reset.
 constexpr const char* kTraceArtifactLabel = "empty trace";
 
-/// What an empty trace almost always means. CMake stores the compiler's
-/// absolute path in CMakeCache.txt at CONFIGURE time, so building an
-/// already-configured tree never consults PATH and the shims are never
-/// reached. Saying so plainly is worth more than the warning itself.
+/// What an empty trace almost always means: the build reached its compiler
+/// without going through PATH. CMake stores the compiler's absolute path in
+/// CMakeCache.txt at CONFIGURE time, so building an already-configured tree
+/// never reaches the shims; a toolchain file naming an absolute path, or a
+/// toolchain directory not on PATH, does the same. Saying so plainly is worth more
+/// than the warning itself.
 constexpr const char* kEmptyTraceExplanation =
-    "no compiler invocations were recorded. The usual cause is a build tree configured before "
-    "this run: CMake bakes the compiler's absolute path into CMakeCache.txt, so `cmake --build` "
-    "never looks at PATH. Re-run the CONFIGURE step under `bomwerk observe` too, or delete the "
-    "build directory and start it under observe.";
+    "no compiler invocations were recorded. Usual causes: a build tree configured before this "
+    "run (CMake bakes the compiler's absolute path into CMakeCache.txt, so `cmake --build` never "
+    "looks at PATH; re-run the CONFIGURE step under `bomwerk observe` too, or delete the build "
+    "directory and start it under observe), or a compiler called by absolute path (a toolchain "
+    "file, CMAKE_<LANG>_COMPILER) from a directory that is not on PATH. Put the toolchain's bin "
+    "directory on PATH so observe can wrap it.";
 
 /// Remove the shim directory. Only ever on explicit request: a build tree
 /// configured under observe holds the shim path in its CMake cache, so

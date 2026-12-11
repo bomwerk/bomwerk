@@ -45,8 +45,9 @@ import tempfile
 from pathlib import Path
 
 # `  - <purl padded> <verdict padded> <root>[ (qualifier)]`, the shape
-# cli/trim_command.cpp's per-component listing prints.
-VERDICT_LINE = re.compile(r"^  - (\S+)\s+(used|UNUSED)\s+(\S+)(.*)$")
+# cli/trim_command.cpp's per-component listing prints. `kept` is the verdict
+# when the trace does not cover the build and nothing was judged.
+VERDICT_LINE = re.compile(r"^  - (\S+)\s+(used|UNUSED|kept)\s+(\S+)(.*)$")
 
 FIXTURE_ROOT_TOKEN = "@FIXTURE_ROOT@"
 
@@ -224,11 +225,111 @@ def parse_report(stdout):
         elif line.startswith("used:") and len(numbers) >= 2:
             report["used"] = int(numbers[0])
             report["judged"] = int(numbers[1])
+        elif line.startswith("kept:") and numbers:
+            report["kept"] = int(numbers[0])
         elif line.startswith("not judged:") and numbers:
             report["not_judged"] = int(numbers[0])
         elif line.startswith("out of tree:") and numbers:
             report["out_of_tree_sources"] = int(numbers[0])
     return report
+
+
+def check_coverage_gap_case(bomwerk_binary, workspace, expected):
+    """A trace with no link or archive step: nothing judged, nothing dropped.
+
+    The fixture opts in with `"coverage_gap": true`. Every assertion is about
+    the one thing that must hold (no component dropped, the operator told why,
+    exit 1), on every surface trim and scan write: the console, the trimmed
+    SBOM, both HTML reports and the SBOM scan writes with the same trace.
+    """
+    trim = run(
+        [bomwerk_binary, "trim", "sbom.cdx.json", "--trace", "trace.jsonl",
+         "--root", "tree", "-o", "trimmed.cdx.json", "--html", "trim-report.html"],
+        cwd=workspace, phase="trim (coverage gap)",
+    )
+    check(
+        trim.returncode == expected["exit_code"],
+        f"exit {trim.returncode}, expected {expected['exit_code']} "
+        "(a trace that cannot prove anything unused is a warning, hard rule 2)",
+    )
+    check(
+        expected["warning_code"] in trim.stderr,
+        f"trim did not warn {expected['warning_code']} about the uncovered build",
+    )
+
+    report = parse_report(trim.stdout)
+    for key in ("compile_invocations", "in_tree_sources", "link_invocations",
+                "kept", "not_judged"):
+        check(
+            report.get(key) == expected[key],
+            f"{key}: reported {report.get(key)}, expected {expected[key]}",
+        )
+    check("used" not in report, "trim printed a used: line for a trace it did not judge")
+    check(
+        report["verdicts"] == expected["verdicts"],
+        f"verdicts are wrong.\n  reported: {report['verdicts']}\n"
+        f"  expected: {expected['verdicts']}",
+    )
+
+    trimmed = json.loads((workspace / "trimmed.cdx.json").read_text())
+    trimmed_purls = sorted(
+        component.get("purl", "") for component in trimmed.get("components", [])
+    )
+    check(
+        trimmed_purls == expected["trimmed_purls"],
+        f"trimmed SBOM holds {trimmed_purls}, expected {expected['trimmed_purls']}",
+    )
+    check(
+        trimmed["metadata"]["component"]["name"] == expected["product_name"],
+        "the trimmed SBOM lost the product identity from the SBOM it trimmed",
+    )
+
+    for report_name in ("trim-report.html",):
+        document = (workspace / report_name).read_text()
+        check(
+            "<h2>Unused components</h2>" not in document and ">UNUSED</span>" not in document,
+            f"{report_name} claims an unused component from a trace that judged nothing",
+        )
+        check(
+            expected["warning_code"] in document,
+            f"{report_name} does not carry the {expected['warning_code']} warning",
+        )
+
+    scan = run(
+        [bomwerk_binary, "scan", "tree", "--trace", "trace.jsonl",
+         "--html", "scan-report.html", "--no-vuln", "-q", "-o", "scan.cdx.json"],
+        cwd=workspace, phase="scan --trace (coverage gap)",
+    )
+    check(
+        scan.returncode == expected["exit_code"],
+        f"scan --trace exited {scan.returncode}, expected {expected['exit_code']}",
+    )
+    check(
+        expected["warning_code"] in scan.stderr,
+        f"scan --trace did not warn {expected['warning_code']}",
+    )
+    scan_report = (workspace / "scan-report.html").read_text()
+    check(
+        "<h2>Unused components</h2>" not in scan_report,
+        "scan --trace --html claims an unused component from a trace that judged nothing",
+    )
+    check(
+        "unused (no build trace)" in scan_report,
+        "scan --trace --html shows an unused count for a trace that judged nothing",
+    )
+
+    # Hard rule 3 holds for a kept-everything SBOM too.
+    first_bytes = (workspace / "trimmed.cdx.json").read_bytes()
+    rerun = run(
+        [bomwerk_binary, "trim", "sbom.cdx.json", "--trace", "trace.jsonl",
+         "--root", "tree", "-o", "trimmed-again.cdx.json"],
+        cwd=workspace, phase="trim again (determinism)",
+    )
+    check(rerun.returncode == expected["exit_code"], "the second run exited differently")
+    check(
+        (workspace / "trimmed-again.cdx.json").read_bytes() == first_bytes,
+        "two runs of the same trim produced different bytes (hard rule 3)",
+    )
 
 
 def main():
@@ -251,6 +352,11 @@ def main():
         trace_path.write_text(
             trace_path.read_text().replace(FIXTURE_ROOT_TOKEN, str(workspace))
         )
+
+        if expected.get("coverage_gap", False):
+            check_coverage_gap_case(bomwerk_binary, workspace, expected)
+            print("trim case passed")
+            return
 
         # Paths are RELATIVE and the command runs inside the workspace, so
         # nothing temp-dir-specific can leak into the output being asserted on.

@@ -27,8 +27,8 @@ contain each preview row; the 1.0.0 tag moves those rows to shipped.
 | Capability | Status | Since | Evidence |
 | --- | --- | --- | --- |
 | `scan` | preview | 1.0.0 | `golden_*`, `purl_spec_*`, `cyclonedx_schema_validation` |
-| `observe` | preview | 1.0.0 | `observe_cmake_build` |
-| `trim` | preview | 1.0.0 | `trim_used_set`, `trim_nightmare_config_*` |
+| `observe` | preview | 1.0.0 | `observe_cmake_build`, `observe_cross_toolchain`, `shim_dir` |
+| `trim` | preview | 1.0.0 | `trim_used_set`, `trim_nightmare_config_*`, `trim_cross_mixed`, `trim_cross_full`, `trace_coverage` |
 | `binscan` | preview | 1.0.0 | `binscan_dynamic_deps` |
 
 ## Notable options

@@ -1,0 +1,3 @@
+{"argv":["arm-none-eabi-gcc","-mcpu=cortex-m3","-mthumb","-Ithird_party/cjson","--specs=nosys.specs","main.c","/tmp/cjson.o","-o","/tmp/firmware.elf"],"cwd":"@FIXTURE_ROOT@/tree","pid":103,"tool":"arm-none-eabi-gcc"}
+{"argv":["arm-none-eabi-gcc","-mcpu=cortex-m3","-mthumb","-c","third_party/cjson/cJSON.c","-o","/tmp/cjson.o"],"cwd":"@FIXTURE_ROOT@/tree","pid":102,"tool":"arm-none-eabi-gcc"}
+{"argv":["clang","-c","tools/gen.c","-o","/tmp/gen.o"],"cwd":"@FIXTURE_ROOT@/tree","pid":101,"tool":"clang"}

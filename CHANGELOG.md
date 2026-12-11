@@ -13,6 +13,14 @@ contained the paid extension's source.
 ## [Unreleased]
 
 ### Added
+- `observe` records cross and versioned toolchains. Besides `cc`, `gcc`,
+  `clang`, `ld`, `ar` and their C++ forms, it now wraps every compiler driver,
+  linker and archiver on PATH whose name adds a target prefix or a version
+  (`arm-none-eabi-gcc`, `riscv64-unknown-elf-g++`, `gcc-12`, `ld.lld`,
+  `llvm-ar`), and `trim`, `scan --trace` and `binscan` read those records like
+  their bare forms. A firmware build calling `arm-none-eabi-gcc` by name is
+  now recorded, so `trim` sees the libraries the firmware compiles and links
+  instead of an empty trace (T138).
 - Each cryptography library a release ships carries `bomwerk:pqc-capable`
   (`yes`, `no` or `unknown`) and a reason in the CycloneDX SBOM, and the HTML
   report shows it in a Post-quantum column: whether that library version
@@ -234,6 +242,7 @@ contained the paid extension's source.
   `macos-15`, and Apple links no longer warn about the repeated core library (#6).
 
 ### Fixed
+- `trim` no longer drops a component it cannot prove unused. When the build trace shows no link or archive step, it judges nothing: every component is kept, each is listed as `kept`, `-o` writes the SBOM with nothing dropped, and a `BW-OBSERVE-015` warning says why, so the run exits 1. `scan --trace` applies the same rule and reports no build usage. Before, a mixed build (one host tool compiled with a wrapped `clang`, the firmware compiled and linked by `arm-none-eabi-gcc`, which `observe` does not wrap) left a trace that was not empty, and `trim` dropped a library the firmware contained, with exit 0. The `BW-OBSERVE-009` message now also names a compiler called by absolute path or a cross toolchain as a cause (T138).
 - `scan` no longer loses files without saying so. A tree nested deeper than the open-file limit used to end the directory walk there, so most of a repository could vanish from an SBOM that exited 0: the walk now holds one directory open at a time and reads such a tree in full. A directory that cannot be read, because of its permissions, a path longer than the system accepts or an I/O error, is named in a `BW-CORE-018` warning while the walk goes on with the rest, so a scan of such a tree now exits 1 where it exited 0. A link bomwerk may not follow into an unreadable directory is named by the same warning, instead of dropping the manifest behind it. An OSV advisory snapshot that the vulnerability cache cannot read in full now raises `BW-VULN-001` and is not used to report advisories as removed or unchanged (T128).
 - A failed or interrupted write no longer leaves a truncated SBOM, CRA sidecar, coverage or warnings file, HTML report, trimmed or enriched SBOM, binscan sidecar or trace where a whole one used to be. Every generated artifact is written to a `<file name>.bomwerk-<pid>-<n>.tmp` file beside it, flushed and renamed into place. On failure the previous file stays as it was, the temporary file is removed, and the command exits 2 with a message naming the failed step, the path and what to check. Replaced files keep their permissions, and a read-only destination is still refused. See "How artifacts are written" in `docs/capabilities.md` (T72).
 - A GitHub, GitLab or Bitbucket dependency pinned to a tag, not a commit, is no longer counted as checked by OSV: OSV answers `{}` for such a purl (Zephyr `v3.5.0`, a known-vulnerable Action), so it read as clean when nothing had checked it. Its match coverage is now `unmapped-purl-type`, a plain scan publishes a wildcard-vendor CPE for it, and `--cpe-fallback` asks NVD about it. The CPE fallback also asks NVD with part `o` (operating system) for a short reviewed list of OS and RTOS names (`contiki-ng`, `freertos`, `linux_kernel`, `mbed_os`, `riot`, `zephyr`), where NVD files their releases: Zephyr 3.5.0 has 74 CVEs under part `o` and none under part `a`. Both answers merge into one lower-confidence finding per component, each part is cached on its own so `--offline` replays both, every other component still sends one request, and a listed OS publishes its CPE with part `o`. The part `o` answer is a new cache entry, so after upgrading, an `--offline` scan reports a listed OS (a vendored FreeRTOS, say) unchecked until one online scan has fetched it (T122).

@@ -9,6 +9,7 @@
 
 #include "core/text.hpp"
 #include "core/warning_code.hpp"
+#include "observe/shim_names.hpp"
 
 namespace fs = std::filesystem;
 
@@ -220,10 +221,13 @@ std::optional<fs::path> resolve_library_name(std::string_view name,
   return std::nullopt;
 }
 
-/// The tool name an archive invocation carries. `ar` is neither
-/// `is_compiler_tool_name` nor `kBareLinkerToolName`, so it falls through both
-/// existing scans untouched and needs naming here.
-constexpr std::string_view kArchiveToolName = "ar";
+/// Whether `record` is an archive step (`ar`, `arm-none-eabi-ar`, `gcc-ar`).
+/// An archiver is neither a compiler driver nor a linker, so it falls through
+/// both existing scans untouched and needs naming here.
+bool is_archive_invocation(const TraceRecord& record)
+{
+  return classify_tool_name(record.tool) == ToolFamily::Archiver;
+}
 
 /// Every key letter and modifier GNU `ar` accepts in its bundled first
 /// operand. A character outside this set means bomwerk is not looking at an
@@ -454,6 +458,14 @@ core::Result<LinkMap> map_links_to_roots(const std::vector<TraceRecord>& records
 
   for (const TraceRecord& record : records)
   {
+    if (is_archive_invocation(record))
+    {
+      // Counted, not scanned: an archive is a product of the build (what
+      // `assess_trace_coverage` asks about), but archiving alone is never
+      // evidence that a component reached anything.
+      ++outcome.value.archive_invocations;
+      continue;
+    }
     if (!is_link_mode_invocation(record))
     {
       continue;
@@ -514,12 +526,11 @@ core::Result<LinkMap> map_links_to_roots(const std::vector<TraceRecord>& records
     }
   }
 
-  // No warning for zero link invocations: unlike the compile scan's "zero compiler
-  // invocations" (a real anomaly: an empty or misconfigured trace), a trace
-  // with no link-mode records is the normal state for plenty of valid
-  // builds (a static-library-only target, an object-only CMake target, a
-  // trace scoped to just the compile phase). Warning here would degrade
-  // trim's exit code for entirely healthy traces far more often than not.
+  // No warning for zero link invocations here: a trace with no link-mode
+  // records is the normal state for a static-library-only target, and this
+  // function only maps evidence. Whether the trace covers enough of the build
+  // to call anything unused is `assess_trace_coverage`'s question, asked once
+  // by the caller with both maps in hand.
   if (outcome.value.unresolved_library_names > 0)
   {
     outcome.warn(
@@ -635,7 +646,7 @@ core::Result<BuildArtifacts> collect_build_artifacts(const std::vector<TraceReco
   {
     const fs::path working_directory = resolver.canonical(fs::path(record.working_directory));
 
-    if (record.tool == kArchiveToolName)
+    if (is_archive_invocation(record))
     {
       const std::optional<std::string> archive = scan_archive_output(record);
       if (archive.has_value())
