@@ -88,21 +88,24 @@ struct UsedSetSummary
 };
 
 /// Whether `tool_name` is a compiler driver whose command line names source
-/// files. `ld` and `ar` are deliberately absent: their arguments are objects
-/// and archives, which is the link scan's evidence, not the compile scan's.
+/// files: `classify_tool_name` says `CompilerDriver`, so `arm-none-eabi-gcc`
+/// and `clang++-17` count as well as `cc`. Linkers and archivers are
+/// deliberately not: their arguments are objects and archives, which is the
+/// link scan's evidence, not the compile scan's.
 [[nodiscard]] bool is_compiler_tool_name(std::string_view tool_name);
 
-/// Whether `record` is a LINK-MODE invocation: either the bare linker
-/// (`tool == "ld"`), or a compiler-driver invocation (`is_compiler_tool_name`)
+/// Whether `record` is a LINK-MODE invocation: either a bare linker
+/// (`classify_tool_name` says `Linker`: `ld`, `ld.lld`, `arm-none-eabi-ld`),
+/// or a compiler-driver invocation (`is_compiler_tool_name`)
 /// whose argv carries none of `-c`/`-S`/`-E`. A compiler-driver record naming
 /// none of those always runs a link as its last phase: even one that also
 /// names a `.c` source directly (`cc -o app main.c`): so this is the ONE
 /// place the compile-line scan and the link-line scan agree on which half
 /// of a cc/c++/... record's evidence applies. A record must never be
 /// classified as both, or the two would double-count it, or disagree about
-/// what a build step proves. `ar` needs no mention here: it is neither
-/// `is_compiler_tool_name` nor `"ld"`, so it already falls through both
-/// scans' tool checks without this predicate being consulted at all.
+/// what a build step proves. An archiver needs no mention here: it is
+/// neither a driver nor a linker, so it already falls through both scans'
+/// tool checks without this predicate being consulted at all.
 [[nodiscard]] bool is_link_mode_invocation(const TraceRecord& record);
 
 /// Pull the source files and include directories out of one invocation's argv.

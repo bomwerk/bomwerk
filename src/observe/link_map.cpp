@@ -9,6 +9,7 @@
 
 #include "core/text.hpp"
 #include "core/warning_code.hpp"
+#include "observe/shim_names.hpp"
 
 namespace fs = std::filesystem;
 
@@ -220,10 +221,13 @@ std::optional<fs::path> resolve_library_name(std::string_view name,
   return std::nullopt;
 }
 
-/// The tool name an archive invocation carries. `ar` is neither
-/// `is_compiler_tool_name` nor `kBareLinkerToolName`, so it falls through both
-/// existing scans untouched and needs naming here.
-constexpr std::string_view kArchiveToolName = "ar";
+/// Whether `record` is an archive step (`ar`, `arm-none-eabi-ar`, `gcc-ar`).
+/// An archiver is neither a compiler driver nor a linker, so it falls through
+/// both existing scans untouched and needs naming here.
+bool is_archive_invocation(const TraceRecord& record)
+{
+  return classify_tool_name(record.tool) == ToolFamily::Archiver;
+}
 
 /// Every key letter and modifier GNU `ar` accepts in its bundled first
 /// operand. A character outside this set means bomwerk is not looking at an
@@ -454,7 +458,7 @@ core::Result<LinkMap> map_links_to_roots(const std::vector<TraceRecord>& records
 
   for (const TraceRecord& record : records)
   {
-    if (record.tool == kArchiveToolName)
+    if (is_archive_invocation(record))
     {
       // Counted, not scanned: an archive is a product of the build (what
       // `assess_trace_coverage` asks about), but archiving alone is never
@@ -642,7 +646,7 @@ core::Result<BuildArtifacts> collect_build_artifacts(const std::vector<TraceReco
   {
     const fs::path working_directory = resolver.canonical(fs::path(record.working_directory));
 
-    if (record.tool == kArchiveToolName)
+    if (is_archive_invocation(record))
     {
       const std::optional<std::string> archive = scan_archive_output(record);
       if (archive.has_value())

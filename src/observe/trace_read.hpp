@@ -28,7 +28,7 @@ inline constexpr std::size_t kMaxTraceLineBytes = 1024u * 1024u;
 /// Resolving a source path without it lands in the wrong repo, or in no repo.
 struct TraceRecord
 {
-  std::string tool;                    ///< "cc", "clang++", "ld", "ar"
+  std::string tool;                    ///< as invoked: "cc", "ld", "arm-none-eabi-gcc"
   std::vector<std::string> arguments;  ///< argv as the shim saw it, argv[0] included
   std::string working_directory;       ///< the invocation's cwd; relative argv resolves against it
   long process_id = 0;                 ///< correlates a compile with the process that ran it

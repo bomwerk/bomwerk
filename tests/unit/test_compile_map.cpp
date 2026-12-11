@@ -139,6 +139,20 @@ int main()
     BOMWERK_TEST_CHECK(!is_compiler_tool_name("cmake"));
   }
 
+  // Given prefixed and versioned toolchain names, when classified, then the
+  // drivers among them count as compiles exactly like their bare spellings.
+  // A firmware build compiles with arm-none-eabi-gcc; reading it as "not a
+  // compiler" is what let trim call a library the firmware links unused.
+  {
+    BOMWERK_TEST_CHECK(is_compiler_tool_name("arm-none-eabi-gcc"));
+    BOMWERK_TEST_CHECK(is_compiler_tool_name("riscv64-unknown-elf-g++"));
+    BOMWERK_TEST_CHECK(is_compiler_tool_name("gcc-12"));
+    BOMWERK_TEST_CHECK(is_compiler_tool_name("clang++-17"));
+    BOMWERK_TEST_CHECK(!is_compiler_tool_name("arm-none-eabi-ld"));
+    BOMWERK_TEST_CHECK(!is_compiler_tool_name("arm-none-eabi-ar"));
+    BOMWERK_TEST_CHECK(!is_compiler_tool_name("arm-none-eabi-objcopy"));
+  }
+
   // Given a bare `ld` record, compiler-driver records with and without a
   // compile-only option, and a non-compiler tool, when each is classified,
   // then bare `ld` is always link-mode, a driver record carrying any of
@@ -160,6 +174,37 @@ int main()
     BOMWERK_TEST_CHECK(is_link_mode_invocation(compile_record({"cc", "-o", "app", "main.c"})));
     BOMWERK_TEST_CHECK(!is_link_mode_invocation(compile_record({"ar", "rcs", "libx.a", "x.o"})));
     BOMWERK_TEST_CHECK(!is_link_mode_invocation(compile_record({"cmake", "--build", "."})));
+  }
+
+  // Given the same shapes spelled by a cross toolchain, when classified, then
+  // the answers are the same: a prefixed bare linker and a driver with no
+  // -c are link-mode, a driver with -c and a prefixed archiver are not.
+  {
+    BOMWERK_TEST_CHECK(
+        is_link_mode_invocation(compile_record({"arm-none-eabi-ld", "-o", "fw.elf", "a.o"})));
+    BOMWERK_TEST_CHECK(is_link_mode_invocation(compile_record({"ld.lld", "-o", "fw", "a.o"})));
+    BOMWERK_TEST_CHECK(is_link_mode_invocation(compile_record(
+        {"arm-none-eabi-gcc", "--specs=nosys.specs", "main.c", "cjson.o", "-o", "firmware.elf"})));
+    BOMWERK_TEST_CHECK(!is_link_mode_invocation(
+        compile_record({"arm-none-eabi-gcc", "-mthumb", "-c", "cJSON.c", "-o", "cjson.o"})));
+    BOMWERK_TEST_CHECK(
+        !is_link_mode_invocation(compile_record({"arm-none-eabi-ar", "rcs", "libx.a", "x.o"})));
+  }
+
+  // Given a cross compile of a vendored library, when the trace is mapped,
+  // then the library is credited with a compiled source: the evidence trim
+  // needs to keep it.
+  {
+    const std::set<fs::path> roots{"third_party/cjson"};
+    const std::vector<TraceRecord> records{
+        compile_record({"arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
+                        "../third_party/cjson/cJSON.c", "-o", "cjson.o"})};
+
+    const Result<CompileMap> outcome = map_compiles_to_roots(records, kRepositoryRoot, roots);
+    BOMWERK_TEST_CHECK(outcome.value.compile_invocations == 1);
+    const auto cjson = outcome.value.usage_by_root.find("third_party/cjson");
+    BOMWERK_TEST_CHECK(cjson != outcome.value.usage_by_root.end());
+    BOMWERK_TEST_CHECK(cjson->second.signal == UsageSignal::CompiledSource);
   }
 
   // Given an ordinary compile line, when its argv is scanned, then the source

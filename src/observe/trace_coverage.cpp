@@ -16,8 +16,8 @@ TraceCoverage assess_trace_coverage(const CompileMap& compile_map, const LinkMap
       "the trace records " + std::to_string(compile_map.compile_invocations) +
       " compile invocation(s) but no link or archive step, so it cannot show which components "
       "reached the product; every component was kept. Observe the whole build, including the "
-      "final link. A compiler or linker bomwerk does not wrap (one called by absolute path, or "
-      "a cross toolchain) leaves no record at all";
+      "final link. A compiler or linker called by absolute path from a directory not on PATH "
+      "leaves no record at all";
   return coverage;
 }
 

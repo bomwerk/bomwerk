@@ -44,4 +44,29 @@ inline constexpr std::string_view kRealToolSidecarSuffix = ".real";
 /// Whether `tool_name` is one of `kShimmedToolNames`.
 [[nodiscard]] bool is_shimmed_tool_name(std::string_view tool_name);
 
+/// What a tool does, judged from the name a build invoked it by.
+enum class ToolFamily
+{
+  None,            ///< not a compiler driver, linker or archiver
+  CompilerDriver,  ///< gcc/clang-style driver: compiles, and links unless -c/-S/-E
+  Linker,          ///< a bare linker taking objects and archives
+  Archiver,        ///< `ar`-style: writes a static archive
+};
+
+/// The family of `tool_name`, which is a bare name with no directory.
+///
+/// A cross or versioned toolchain spells the same tools with a target prefix
+/// and a version suffix, and both are read through here: a trailing
+/// `-<version>` (digits and dots, `gcc-12`, `arm-none-eabi-gcc-12.2.1`) is
+/// dropped, then the name is matched whole, then by the part after its last
+/// `-` (`arm-none-eabi-gcc`, `riscv64-unknown-elf-g++`, `gcc-ar`, `llvm-ar`).
+/// The bases are the drivers `cc c++ gcc g++ clang clang++`, the linkers
+/// `ld ld.bfd ld.gold ld.lld ld.mold`, and the archiver `ar`. Anything else
+/// is `None`: `gcc-nm`, `clang-format-17`, `c++filt`.
+///
+/// The one place a name becomes a role: the shim directory decides which PATH
+/// tools to wrap with it, and the compile and link scans decide how to read a
+/// record with it, so the two can never disagree about a tool.
+[[nodiscard]] ToolFamily classify_tool_name(std::string_view tool_name);
+
 }  // namespace bomwerk::observe
